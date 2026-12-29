@@ -12,6 +12,21 @@ python earprint.py index recording.wav
 python earprint.py identify clip.wav
 ```
 
+## Web app
+
+With the [FMA Medium index](#fma-medium-on-a-local-zip) ready, activate the Python environment and use Node.js 24 with npm.
+
+```sh
+python -m pip install -e ".[dev]"
+npm --prefix web ci
+npm --prefix web run build
+earprint-api
+```
+
+Open [Earprint](http://127.0.0.1:8000/) to record with a live waveform, drop an audio file or try a catalog example. Use settings to change the recording length or enable adaptive matching. Explore follows the latest clip from waveform and Fourier spectrum through spectral peaks, fingerprint pairs and offset votes. The demo requires the matching local ZIP. History is shared by tabs on the same server and clears on restart.
+
+The build writes ignored assets to `src/earprint/static`. Build before packaging a wheel to include the app. Without the build, the API and lightweight recorder at `/record` remain available. For live editing, run `npm --prefix web run dev` alongside the API on port 8000. Run `npm --prefix web test` with Chrome installed and the Python environment active. Tests use a temporary index and simulated microphone.
+
 ## Local recognition API
 
 Once the FMA Medium index exists, start the service from the project root.

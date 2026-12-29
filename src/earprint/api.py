@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import zipfile
 from collections import Counter, deque
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,11 +15,12 @@ import anyio
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from earprint.service import MAX_BYTES, Recognizer, Result
+from earprint.service import MAX_BYTES, Explained, Recognizer, Result
 
 DEFAULT_DB = Path("data/medium.sqlite3")
 DEFAULT_ARCHIVE = Path("data/fma_medium.zip")
@@ -142,8 +144,26 @@ def create_app(
         history.clear()
         return Response(status_code=204)
 
+    @app.get("/demo")
+    async def demo() -> Explained | Result:
+        """Analyze a short local archive excerpt without adding it to history."""
+        nonlocal active
+        if active >= workers:
+            raise HTTPException(429, "Recognition capacity reached")
+        active += 1
+        try:
+            return await anyio.to_thread.run_sync(engine.demo)
+        except (KeyError, OSError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
+            raise HTTPException(
+                404, "Demo unavailable. Record or upload a clip to explore it."
+            ) from error
+        finally:
+            active -= 1
+
     @app.post("/recognize", openapi_extra=UPLOAD)
-    async def identify(request: Request, adaptive: bool = False) -> Result:
+    async def identify(
+        request: Request, adaptive: bool = False, explain: bool = False
+    ) -> Explained | Result:
         """Identify a 1–15 second recording up to 8 MiB. Five seconds recommended."""
         nonlocal active, total_ms, completed
         # Admission and counters run on the event loop. No await between check and increment.
@@ -155,11 +175,13 @@ def create_app(
             with anyio.fail_after(20):
                 data = await upload(request)
             start = perf_counter()
-            result = await anyio.to_thread.run_sync(engine.run, data, adaptive)
+            result = await anyio.to_thread.run_sync(
+                engine.inspect if explain else engine.run, data, adaptive
+            )
             total_ms += (perf_counter() - start) * 1000
             completed += 1
             outcomes[result.status] += 1
-            history.appendleft(result)
+            history.appendleft(Result(**result.model_dump(exclude={"analysis"})))
             return result
         except HTTPException:
             outcomes["invalid"] += 1
@@ -176,6 +198,9 @@ def create_app(
         finally:
             active -= 1
 
+    web = Path(__file__).with_name("static")
+    if (web / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=web, html=True), name="web")
     return app
 
 

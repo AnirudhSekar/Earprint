@@ -37,4 +37,4 @@ disallow_untyped_defs = true
 check_untyped_defs = true
 
 [tool.setuptools.package-data]
-earprint = ["record.html", "py.typed"]
+earprint = ["record.html", "py.typed", "static/index.html", "static/assets/*"]

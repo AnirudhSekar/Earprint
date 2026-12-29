@@ -54,6 +54,24 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.addAsyncCleanup(self.client.aclose)
 
+    async def test_explanation_matches_search_and_stays_out_of_history(self):
+        self.assertEqual((await self.client.get("/demo")).status_code, 404)
+        for adaptive in ("true", "false"):
+            response = await self.client.post(
+                f"/recognize?explain=true&adaptive={adaptive}", files=self.file
+            )
+            result = response.json()
+            self.assertEqual(result["track"], "sample.mp3")
+            analysis = result["analysis"]
+            self.assertEqual(len(analysis["waveform"]), 320)
+            self.assertEqual(max(v for _, v in analysis["histogram"]), result["votes"])
+            self.assertEqual(sum(pair[-1] for pair in analysis["pairs"]), result["votes"])
+        plain = (await self.client.post("/recognize", files=self.file)).json()
+        self.assertNotIn("analysis", plain)
+        history = (await self.client.get("/history")).json()
+        self.assertEqual(len(history), 3)
+        self.assertTrue(all(set(row) == set(plain) for row in history))
+
     async def test_record_and_openapi(self):
         page = await self.client.get("/record")
         self.assertIn("getUserMedia", page.text)

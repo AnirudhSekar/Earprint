@@ -45,15 +45,27 @@ class Search:
     def match(
         self, samples: np.ndarray, *, spread: bool = True, min_votes: int = 6, budget: int = 200
     ) -> tuple[str, float, int] | None:
-        peak = self.peak(landmarks(samples), spread=spread, budget=budget)
+        peak = self.query(samples, spread=spread, budget=budget)
         if peak is None or peak.votes < min_votes:
             return None
         return peak.name, peak.offset, peak.votes
 
-    def peak(
-        self, pairs: np.ndarray, *, spread: bool = True, budget: int = 600, details: bool = False
+    def query(
+        self,
+        samples: np.ndarray,
+        *,
+        spread: bool = True,
+        budget: int = 600,
+        details: bool = False,
+        pitch: float = 1.0,
     ) -> Peak | None:
-        """Vote on packed track and offset bins, optionally collecting evidence."""
+        return self.peak(
+            landmarks(samples, pitch=pitch), spread=spread, budget=budget, details=details
+        )
+
+    def select(
+        self, pairs: np.ndarray, spread: bool, budget: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         keys = pairs >> 11
         starts = self.offsets[keys]
         counts = self.offsets[keys + 1] - starts
@@ -64,6 +76,13 @@ class Search:
                 use = use[np.linspace(0, len(use) - 1, budget, dtype=int)]
             else:
                 use = use[np.argpartition(counts[use], budget - 1)[:budget]]
+        return use, starts, counts
+
+    def peak(
+        self, pairs: np.ndarray, *, spread: bool = True, budget: int = 600, details: bool = False
+    ) -> Peak | None:
+        """Vote on packed track and offset bins, optionally collecting evidence."""
+        use, starts, counts = self.select(pairs, spread, budget)
         if not len(use):
             return None
         lengths = counts[use]

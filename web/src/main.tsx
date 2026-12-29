@@ -1,0 +1,569 @@
+import { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  AudioLines,
+  History,
+  Mic,
+  Upload,
+  ArrowUpRight,
+  SlidersHorizontal,
+  X,
+  Trash2,
+  FingerprintPattern,
+  Check,
+  ScanLine,
+  ArrowRight,
+  LoaderCircle,
+  Square,
+  Database,
+  FileAudio,
+  ChevronRight,
+} from "lucide-react";
+import { Waves } from "./waves";
+import { Explorer } from "./explorer";
+import { api, nameOf, subtitle, type Session, type Result } from "./types";
+import "./style.css";
+
+const nav = [
+  ["identify", "Identify", AudioLines],
+  ["explore", "Explore", ScanLine],
+  ["history", "History", History],
+] as const;
+const route = () =>
+  nav.find((n) => n[0] === location.hash.slice(1))?.[0] || "identify";
+function Logo() {
+  return (
+    <a className="logo" href="#identify">
+      <span>
+        {[13, 24, 34, 21, 28, 15].map((h, i) => (
+          <i style={{ height: h }} key={i} />
+        ))}
+      </span>
+      Earprint
+    </a>
+  );
+}
+
+function App() {
+  const [page, setPage] = useState(route);
+  const [health, setHealth] = useState<number | null>(null);
+  const [history, setHistory] = useState<Result[]>([]);
+  const [phase, setPhase] = useState<
+    "idle" | "waiting" | "listening" | "searching"
+  >("idle");
+  const [meter, setMeter] = useState<AnalyserNode | null>(null);
+  const [duration, setDuration] = useState(5);
+  const [remaining, setRemaining] = useState(5);
+  const [adaptive, setAdaptive] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const [error, setError] = useState("");
+  const [session, setSession] = useState<Session | null>(null);
+  const [example, setExample] = useState<Session | null>(null);
+  const [selected, setSelected] = useState<Result | null>(null);
+  const [loadingDemo, setLoadingDemo] = useState(false);
+  const [useExample, setUseExample] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const settings = useRef<HTMLDialogElement>(null);
+  const job = useRef<AbortController | null>(null);
+  const busy = phase !== "idle";
+  const refresh = () =>
+    api<Result[]>("/history")
+      .then(setHistory)
+      .catch(() => setError("Could not load history."));
+  useEffect(() => {
+    const check = () =>
+      api<{ tracks: number }>("/health")
+        .then((r) => setHealth(r.tracks))
+        .catch(() => setHealth(null));
+    check();
+    refresh();
+    const onRoute = () => {
+      job.current?.abort();
+      setError("");
+      setConfirm(false);
+      setSelected(null);
+      setPage(route());
+      refresh();
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", onRoute);
+    const timer = setInterval(check, 30000);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("hashchange", onRoute);
+      job.current?.abort();
+    };
+  }, []);
+  async function analyze(blob: Blob, token: AbortController) {
+    if (token.signal.aborted) return;
+    setPhase("searching");
+    const form = new FormData();
+    form.append("file", blob, blob instanceof File ? blob.name : "recording");
+    const r = await api<Session>(
+      "/recognize?explain=true&adaptive=" + adaptive,
+      { method: "POST", body: form, signal: token.signal },
+    );
+    setSession(r);
+    setSelected(r);
+    setUseExample(false);
+    refresh();
+  }
+  async function start(input?: File) {
+    if (job.current) return;
+    const token = new AbortController();
+    job.current = token;
+    setError("");
+    setSelected(null);
+    let stream: MediaStream | undefined,
+      ctx: AudioContext | undefined,
+      clock = 0,
+      timeout = 0;
+    const release = () => {
+      clearTimeout(timeout);
+      clearInterval(clock);
+      stream?.getTracks().forEach((t) => t.stop());
+      if (ctx && ctx.state !== "closed") void ctx.close();
+      setMeter(null);
+    };
+    try {
+      if (input) {
+        if (input.size > 8 * 1024 * 1024)
+          throw Error("Choose a file up to 8 MiB and 1–15 seconds long.");
+        await analyze(input, token);
+        return;
+      }
+      setPhase("waiting");
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+        throw Error(
+          "Recording needs microphone support on localhost or HTTPS. You can upload a clip instead.",
+        );
+      ctx = new AudioContext();
+      await ctx.resume();
+      if (token.signal.aborted) return;
+      const media = navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      stream = await new Promise<MediaStream>((resolve, reject) => {
+        token.signal.addEventListener(
+          "abort",
+          () => reject(new Error("Cancelled")),
+          { once: true },
+        );
+        media.then((s) => {
+          if (token.signal.aborted) s.getTracks().forEach((t) => t.stop());
+          else resolve(s);
+        }, reject);
+      });
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      await new Promise<void>((resolve, reject) => {
+        recorder.ondataavailable = (e) => chunks.push(e.data);
+        recorder.onstop = () => resolve();
+        recorder.onerror = () =>
+          reject(Error("Recording failed. Try a different microphone."));
+        const stop = () => {
+          if (recorder.state !== "inactive") recorder.stop();
+        };
+        recorder.start();
+        setMeter(analyser);
+        setPhase("listening");
+        setRemaining(duration);
+        const end = Date.now() + duration * 1000;
+        clock = window.setInterval(
+          () => setRemaining(Math.max(0, Math.ceil((end - Date.now()) / 1000))),
+          100,
+        );
+        timeout = window.setTimeout(stop, duration * 1000);
+        token.signal.addEventListener("abort", stop, { once: true });
+      });
+      release();
+      await analyze(new Blob(chunks, { type: recorder.mimeType }), token);
+    } catch (e) {
+      if (!token.signal.aborted)
+        setError(
+          e instanceof DOMException
+            ? "Microphone unavailable. Check your browser permissions or upload a clip."
+            : String((e as Error).message),
+        );
+    } finally {
+      release();
+      job.current = null;
+      setPhase("idle");
+    }
+  }
+  const demo = async () => {
+    setLoadingDemo(true);
+    setError("");
+    try {
+      setExample(await api<Session>("/demo"));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+  useEffect(() => {
+    if (
+      page === "explore" &&
+      (!session || useExample) &&
+      !example &&
+      !loadingDemo
+    )
+      void demo();
+  }, [page, useExample]);
+  const current = useExample || !session ? example : session;
+  const rows = (list: Result[]) =>
+    list.map((item, i) => (
+      <button key={i} className="row" onClick={() => setSelected(item)}>
+        <span className="thumb">
+          {item.track ? <AudioLines /> : <FileAudio />}
+        </span>
+        <span>
+          <strong>{nameOf(item)}</strong>
+          <small>
+            {item.artist || item.track || "No recording identified"}
+          </small>
+        </span>
+        <span className="rowVotes">{item.votes} votes</span>
+        <small>{item.duration_seconds.toFixed(1)}s</small>
+        <ChevronRight size={17} />
+      </button>
+    ));
+  const info = selected && (
+    <div className="details">
+      <span>{nameOf(selected)}</span>
+      <small>{subtitle(selected)}</small>
+      <div className="stats">
+        {[
+          ["Duration", selected.duration_seconds.toFixed(1) + " s"],
+          [
+            "Offset",
+            selected.offset_seconds == null
+              ? "—"
+              : selected.offset_seconds.toFixed(2) + " s",
+          ],
+          ["Aligned votes", selected.votes],
+          ["Match time", selected.match_ms.toFixed(1) + " ms"],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <b>{value}</b>
+            <small>{label}</small>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <>
+      <header>
+        <div className="bar">
+          <Logo />
+          <nav>
+            {nav.map(([key, label, Icon]) => (
+              <a
+                href={"#" + key}
+                aria-current={page === key ? "page" : undefined}
+                key={key}
+              >
+                <Icon size={17} />
+                {label}
+              </a>
+            ))}
+          </nav>
+          <div className="health">
+            <i className={health === null ? "off" : ""} />
+            {health === null
+              ? "Connecting"
+              : health.toLocaleString("en-US") + " tracks"}
+          </div>
+        </div>
+      </header>
+      <main>
+        {page === "identify" && (
+          <section
+            className={"hero " + phase}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDrag(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node))
+                setDrag(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDrag(false);
+              if (e.dataTransfer.files[0]) void start(e.dataTransfer.files[0]);
+            }}
+          >
+            {drag && <div className="drop">Drop a short audio file here</div>}
+            <div className="scene">
+              <Waves meter={meter} busy={busy} />
+              <div className="rings">
+                <button
+                  className="record"
+                  aria-label={busy ? "Cancel recognition" : "Start listening"}
+                  onClick={() => (busy ? job.current?.abort() : void start())}
+                >
+                  {phase === "searching" ? (
+                    <LoaderCircle className="spin" />
+                  ) : busy ? (
+                    <Square fill="currentColor" />
+                  ) : (
+                    <Mic strokeWidth={2} />
+                  )}
+                </button>
+              </div>
+            </div>
+            {selected ? (
+              <>
+                <div aria-live="polite">{info}</div>
+                <div className="actions">
+                  <button onClick={() => setSelected(null)}>Try again</button>
+                  <a
+                    className="primary"
+                    href="#explore"
+                    onClick={() => setUseExample(false)}
+                  >
+                    Explore match <ArrowRight size={16} />
+                  </a>
+                </div>
+              </>
+            ) : (
+              <>
+                <div aria-live="polite">
+                  <h1>
+                    {phase === "listening"
+                      ? "Listening… " + remaining + "s"
+                      : phase === "waiting"
+                        ? "Allow microphone access"
+                        : phase === "searching"
+                          ? "Finding fingerprints…"
+                          : "Tap to identify"}
+                  </h1>
+                  <p>
+                    {busy
+                      ? "Tap the center button to cancel."
+                      : "Listen for " +
+                        duration +
+                        " seconds or upload a short audio clip."}
+                  </p>
+                </div>
+                <div className="actions">
+                  <button disabled={busy} onClick={() => file.current?.click()}>
+                    <Upload size={17} />
+                    Upload audio
+                  </button>
+                  <button
+                    className={"settings " + (adaptive ? "on" : "")}
+                    aria-label="Recognition settings"
+                    title="Recognition settings"
+                    disabled={busy}
+                    onClick={() => settings.current?.showModal()}
+                  >
+                    <SlidersHorizontal size={18} />
+                  </button>
+                </div>
+              </>
+            )}
+            <input
+              hidden
+              type="file"
+              ref={file}
+              accept="audio/*,.m4a,.webm,.ogg"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void start(f);
+                e.target.value = "";
+              }}
+            />
+          </section>
+        )}
+        {error && (
+          <div role="alert">
+            {error}
+            <button aria-label="Dismiss" onClick={() => setError("")}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
+        {page === "identify" && (
+          <div className="container">
+            {history.length > 0 && (
+              <div className="recent">
+                <div className="heading">
+                  <h2>Recent searches</h2>
+                  <a href="#history">
+                    View history <ArrowRight size={15} />
+                  </a>
+                </div>
+                {history.slice(0, 3).map((item, i) => (
+                  <a key={i} className="row" href="#history">
+                    <span className="thumb">
+                      <AudioLines />
+                    </span>
+                    <span>
+                      <strong>{nameOf(item)}</strong>
+                      <small>
+                        {item.artist || item.track || "No recording identified"}
+                      </small>
+                    </span>
+                    <small>{item.duration_seconds.toFixed(1)}s</small>
+                    <ChevronRight size={17} />
+                  </a>
+                ))}
+              </div>
+            )}
+            <a
+              className="demo"
+              href="#explore"
+              onClick={() => setUseExample(true)}
+            >
+              <div className="demoImage">
+                <FingerprintPattern size={60} />
+              </div>
+              <div>
+                <h2>Explore the algorithm</h2>
+                <p>See how sound becomes a fingerprint, step by step.</p>
+              </div>
+              <span className="demoLink">
+                Try demo <ArrowUpRight size={17} />
+              </span>
+            </a>
+          </div>
+        )}
+        {page === "history" && (
+          <section className="container sub">
+            <div className="heading">
+              <h1>History</h1>
+              {history.length > 0 && (
+                <button onClick={() => setConfirm(!confirm)}>
+                  <Trash2 size={16} />
+                  Clear history
+                </button>
+              )}
+            </div>
+            <p>
+              Up to 50 recent searches on this local server. Audio is never
+              saved.
+            </p>
+            {confirm && (
+              <div className="confirm">
+                Clear all results?
+                <button onClick={() => setConfirm(false)}>Cancel</button>
+                <button
+                  onClick={async () => {
+                    try {
+                      await api("/history", { method: "DELETE" });
+                      setHistory([]);
+                      setSession(null);
+                      setSelected(null);
+                      setConfirm(false);
+                    } catch {
+                      setError("Could not clear history.");
+                    }
+                  }}
+                >
+                  Clear all
+                </button>
+              </div>
+            )}
+            {selected && (
+              <div className="panel">
+                {info}
+                <button onClick={() => setSelected(null)}>Close</button>
+              </div>
+            )}
+            {history.length ? (
+              rows(history)
+            ) : (
+              <div className="empty">
+                <History />
+                <h2>No searches yet</h2>
+                <a href="#identify" className="primary">
+                  Identify a song
+                </a>
+              </div>
+            )}
+          </section>
+        )}
+        {page === "explore" && (
+          <section className="container sub">
+            <div className="heading">
+              <h1>Explore</h1>
+              {session && (
+                <button onClick={() => setUseExample(!useExample)}>
+                  {useExample ? "My latest clip" : "Use demo"}
+                </button>
+              )}
+            </div>
+            {current ? (
+              <Explorer
+                key={current === example ? "demo" : "clip"}
+                session={current}
+                demo={current === example}
+              />
+            ) : loadingDemo ? (
+              <p>Analyzing the demo…</p>
+            ) : (
+              <a className="primary" href="#identify">
+                Identify a clip
+              </a>
+            )}
+          </section>
+        )}
+      </main>
+      <footer>
+        <span>
+          <Database size={13} /> Local catalog
+        </span>
+        <span>•</span>Audio stays on this device
+      </footer>
+      <dialog ref={settings}>
+        <div className="heading">
+          <h2>Recognition settings</h2>
+          <button aria-label="Close" onClick={() => settings.current?.close()}>
+            <X size={18} />
+          </button>
+        </div>
+        <p>Recording length</p>
+        <div className="segments">
+          {[3, 5, 10].map((n) => (
+            <button
+              aria-pressed={n === duration}
+              key={n}
+              onClick={() => setDuration(n)}
+            >
+              {n} seconds
+            </button>
+          ))}
+        </div>
+        <label>
+          <input
+            type="checkbox"
+            checked={adaptive}
+            onChange={(e) => setAdaptive(e.target.checked)}
+          />
+          Acoustic compensation
+        </label>
+        <p>
+          Try extra matches for noise, pitch and speed changes. This can take
+          longer and produce more false matches.
+        </p>
+        <small>Uploads · 1–15 seconds · 8 MiB maximum</small>
+        <button className="primary" onClick={() => settings.current?.close()}>
+          Done <Check size={16} />
+        </button>
+      </dialog>
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

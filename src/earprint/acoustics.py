@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from earprint.audio import RATE
-from earprint.fingerprinting import HOP, landmarks
+from earprint.fingerprinting import HOP
 from earprint.matching import Peak, Search
 
 
@@ -48,9 +48,8 @@ def passes(
 ) -> Peak | None:
     peaks = []
     for shift in (0, HOP // 2):
-        pairs = landmarks(audio[shift:], pitch=pitch)
         # Sample fewer query pairs when trying additional playback clocks.
-        peak = search.peak(pairs, details=True, budget=384 if retry else 600)
+        peak = search.query(audio[shift:], pitch=pitch, details=True, budget=384 if retry else 600)
         if peak:
             peaks.append(replace(peak, offset=peak.offset - shift / RATE))
     if not peaks:

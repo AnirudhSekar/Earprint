@@ -11,6 +11,13 @@ TAPER = np.hanning(512).astype("f")
 def landmarks(audio: np.ndarray, *, pitch: float = 1.0) -> np.ndarray:
     if len(audio) < 512:
         return np.empty(0, "<u4")
+    return features(audio, pitch=pitch)[3]
+
+
+def features(
+    audio: np.ndarray, *, pitch: float = 1.0
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return the spectrum, peak coordinates and packed pairs from one analysis."""
     windows = np.lib.stride_tricks.sliding_window_view(audio, 512)[::HOP]
     if len(windows) > 2048:
         raise ValueError("Expected clips up to 41 seconds")
@@ -38,4 +45,4 @@ def landmarks(audio: np.ndarray, *, pitch: float = 1.0) -> np.ndarray:
     gap = t[target] - t[i]
     valid = (i + j < len(t)) & (gap >= 2) & (gap < 32)
     key = (f[i] << 13) | (f[target] << 5) | gap
-    return ((key << 11) | t[i])[valid].astype("<u4")
+    return power, t, f, ((key << 11) | t[i])[valid].astype("<u4")
