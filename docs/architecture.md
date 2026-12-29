@@ -1,6 +1,6 @@
 # Earprint architecture
 
-The installable package lives in `src/earprint`. The root scripts preserve existing commands and imports. Console commands dispatch directly to the typed CLI modules. Tests exercise the checkout and CI also installs the wheel and checks all five commands outside the checkout.
+The installable package lives in `src/earprint`. The root scripts preserve existing commands and imports. Console commands dispatch directly to the typed CLI modules. Tests exercise the checkout and CI also installs the wheel and checks all six commands outside the checkout.
 
 ## Why two fingerprint formats remain
 

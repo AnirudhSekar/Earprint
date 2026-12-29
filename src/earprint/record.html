@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Earprint · Microphone check</title>
+<style>
+body {max-width:32rem;margin:12vh auto;padding:1.5rem;font:1.05rem/1.5 system-ui;background:#102125;color:#edf7f6}
+button {padding:.8rem 1.3rem;background:#7be5ca;color:#102125;border:0;border-radius:.6rem;font:inherit;cursor:pointer}
+button:disabled {opacity:.6;cursor:wait}
+output {display:block;margin:1.5rem 0;overflow-wrap:anywhere}
+</style>
+<main>
+<h1>Earprint</h1>
+<p>Play an indexed excerpt, then record five seconds. Audio is sent to this local service for matching. Only results stay in memory.</p>
+<button type="button" id="record">Record five seconds</button>
+<output aria-live="polite" id="status"></output>
+</main>
+<script>
+const button = document.querySelector('#record');
+const message = document.querySelector('#status');
+button.onclick = async () => {
+  button.disabled = true;
+  let stream;
+  try {
+    message.textContent = 'Waiting for microphone permission…';
+    stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const recorder = new MediaRecorder(stream);
+    const parts = [];
+    recorder.ondataavailable = event => parts.push(event.data);
+    await new Promise((resolve, reject) => {
+      recorder.onstop = resolve;
+      recorder.onerror = () => reject(new Error('Recording failed.'));
+      recorder.start();
+      message.textContent = 'Listening for five seconds…';
+      setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 5000);
+    });
+    stream.getTracks().forEach(track => track.stop());
+    message.textContent = 'Searching…';
+    const form = new FormData();
+    form.append('file', new Blob(parts, {type:recorder.mimeType}), 'recording');
+    const response = await fetch('/recognize', {method:'POST', body:form});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail);
+    message.textContent = result.status === 'match'
+      ? [result.artist, result.title || result.track].filter(Boolean).join(' — ')
+      : result.status === 'silent' ? 'The recording was silent.' : 'No match in this catalog.';
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    stream?.getTracks().forEach(track => track.stop());
+    button.disabled = false;
+  }
+};
+</script>
+</html>
