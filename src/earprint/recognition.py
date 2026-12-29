@@ -8,13 +8,14 @@ from typing import Any
 
 import numpy as np
 
+from earprint.acoustics import robust_match
 from earprint.matching import Search, aligned_match
 
 
-def recognize(search: Search, audio: np.ndarray) -> dict[str, Any]:
+def recognize(search: Search, audio: np.ndarray, *, adaptive: bool = False) -> dict[str, Any]:
     if not np.any(audio):
         return {"status": "silent"}
-    hit = aligned_match(search, audio)
+    hit = robust_match(search, audio) if adaptive else aligned_match(search, audio)
     if not hit:
         return {"status": "no_match"}
     name, offset, votes = hit

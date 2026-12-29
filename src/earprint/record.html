@@ -12,6 +12,8 @@ output {display:block;margin:1.5rem 0;overflow-wrap:anywhere}
 <main>
 <h1>Earprint</h1>
 <p>Play an indexed excerpt, then record five seconds. Audio is sent to this local service for matching. Only results stay in memory.</p>
+<p><label><input type="checkbox" id="adaptive"> Try acoustic compensation</label><br>
+<small>Helps with noise, speed and pitch changes. Can take longer and return more false matches.</small></p>
 <button type="button" id="record">Record five seconds</button>
 <output aria-live="polite" id="status"></output>
 </main>
@@ -20,6 +22,7 @@ const button = document.querySelector('#record');
 const message = document.querySelector('#status');
 button.onclick = async () => {
   button.disabled = true;
+  const endpoint = document.querySelector('#adaptive').checked ? '/recognize?adaptive=true' : '/recognize';
   let stream;
   try {
     message.textContent = 'Waiting for microphone permission…';
@@ -38,7 +41,7 @@ button.onclick = async () => {
     message.textContent = 'Searching…';
     const form = new FormData();
     form.append('file', new Blob(parts, {type:recorder.mimeType}), 'recording');
-    const response = await fetch('/recognize', {method:'POST', body:form});
+    const response = await fetch(endpoint, {method:'POST', body:form});
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail);
     message.textContent = result.status === 'match'

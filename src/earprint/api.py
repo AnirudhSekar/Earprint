@@ -143,7 +143,7 @@ def create_app(
         return Response(status_code=204)
 
     @app.post("/recognize", openapi_extra=UPLOAD)
-    async def identify(request: Request) -> Result:
+    async def identify(request: Request, adaptive: bool = False) -> Result:
         """Identify a 1–15 second recording up to 8 MiB. Five seconds recommended."""
         nonlocal active, total_ms, completed
         # Admission and counters run on the event loop. No await between check and increment.
@@ -155,7 +155,7 @@ def create_app(
             with anyio.fail_after(20):
                 data = await upload(request)
             start = perf_counter()
-            result = await anyio.to_thread.run_sync(engine.run, data)
+            result = await anyio.to_thread.run_sync(engine.run, data, adaptive)
             total_ms += (perf_counter() - start) * 1000
             completed += 1
             outcomes[result.status] += 1

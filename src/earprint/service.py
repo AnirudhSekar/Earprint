@@ -93,10 +93,10 @@ class Recognizer:
     def _tags(self, name: str) -> dict[str, str]:
         return metadata(self.archive, name) if self.archive else {}
 
-    def run(self, data: bytes) -> Result:
+    def run(self, data: bytes, adaptive: bool = False) -> Result:
         samples = decode_upload(data)
         start = perf_counter()
-        hit = recognize(self.index, samples)
+        hit = recognize(self.index, samples, adaptive=adaptive)
         elapsed = (perf_counter() - start) * 1000
         if hit["status"] == "match":
             hit.update(self.tags(hit["track"]))

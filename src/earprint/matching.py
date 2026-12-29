@@ -1,12 +1,26 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from typing import Sequence
 
 import numpy as np
 
 from earprint.audio import RATE
 from earprint.fingerprinting import HOP, landmarks
+
+
+@dataclass(frozen=True)
+class Peak:
+    """Winning offset bin, competing track score and temporal coverage."""
+
+    name: str
+    offset: float
+    votes: int
+    runner_up: int
+    regions: int
+    selected: int
+    drift: float = 0.0
 
 
 class Search:
@@ -31,7 +45,15 @@ class Search:
     def match(
         self, samples: np.ndarray, *, spread: bool = True, min_votes: int = 6, budget: int = 200
     ) -> tuple[str, float, int] | None:
-        pairs = landmarks(samples)
+        peak = self.peak(landmarks(samples), spread=spread, budget=budget)
+        if peak is None or peak.votes < min_votes:
+            return None
+        return peak.name, peak.offset, peak.votes
+
+    def peak(
+        self, pairs: np.ndarray, *, spread: bool = True, budget: int = 600, details: bool = False
+    ) -> Peak | None:
+        """Vote on packed track and offset bins, optionally collecting evidence."""
         keys = pairs >> 11
         starts = self.offsets[keys]
         counts = self.offsets[keys + 1] - starts
@@ -51,14 +73,60 @@ class Search:
         frames = np.repeat((pairs[use] & 2047).astype(np.int32), lengths)
         # Bias signed offsets by 2048 so subtraction cannot borrow a track bit.
         votes = positions + 2048 - frames
-        votes.sort()
-        edges = np.r_[0, np.flatnonzero(np.diff(votes)) + 1, len(votes)]
+        ordered = np.sort(votes) if details else votes
+        if not details:
+            ordered.sort()
+        edges = np.r_[0, np.flatnonzero(np.diff(ordered)) + 1, len(votes)]
         scores = np.diff(edges)
         best = scores.argmax()
-        if scores[best] < min_votes:
-            return None
-        token = int(votes[edges[best]])
-        return self.names[token >> 12], ((token & 4095) - 2048) * HOP / RATE, int(scores[best])
+        token = int(ordered[edges[best]])
+        track = token >> 12
+        score = int(scores[best])
+        regions = other = 0
+        drift = 0.0
+        if details and score >= 6:
+            # One transient can generate many pairs. Count independent 200 ms regions.
+            regions = len(np.unique(frames[votes == token] // 10))
+            # A changing offset over query time indicates a playback clock mismatch.
+            # Restrict the fit to the local peak, not distant repeated sections.
+            nearby = (np.abs(votes - token) <= 6) & (positions >> 12 == track)
+            if score >= 10 and np.count_nonzero(nearby) >= 1.3 * score:
+                x = frames[nearby].astype(float)
+                x -= x.mean()
+                if np.ptp(x) >= 50:
+                    drift = float(x @ (votes[nearby] - token) / (x @ x))
+            # Postings are ordered by track, then offset. Ignore secondary peaks
+            # from repeated passages of the winning recording.
+            lo, hi = np.searchsorted(ordered, [track << 12, (track + 1) << 12])
+            left, right = np.searchsorted(edges, [lo, hi])
+            other = int(max(scores[:left].max(initial=0), scores[right:].max(initial=0)))
+            if other == score and regions >= 5:
+                # Multiple catalog IDs can have identical fingerprints. Equate only
+                # tracks with the same postings for every sampled query landmark.
+                tied = ordered[edges[:-1][scores == score]] >> 12
+                ids = positions >> 12
+                winner = np.flatnonzero(ids == track)
+                winner_pairs = np.searchsorted(ends, winner, side="right")
+                equivalent = [track]
+                for rival in np.unique(tied):
+                    if rival == track:
+                        continue
+                    hits = np.flatnonzero(ids == rival)
+                    if np.array_equal(
+                        positions[winner] & 2047, positions[hits] & 2047
+                    ) and np.array_equal(winner_pairs, np.searchsorted(ends, hits, side="right")):
+                        equivalent.append(int(rival))
+                competitors = ~np.isin(ordered[edges[:-1]] >> 12, equivalent)
+                other = int(scores[competitors].max(initial=0))
+        return Peak(
+            self.names[track],
+            ((token & 4095) - 2048) * HOP / RATE,
+            score,
+            other,
+            regions,
+            len(use),
+            drift,
+        )
 
 
 def aligned_match(

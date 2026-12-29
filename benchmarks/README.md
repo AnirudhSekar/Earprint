@@ -37,3 +37,18 @@ Phase 5 local results on the 24,982-track index:
 | 4 | 40/40 | 76.29 | 48.65 | 63.78 |
 
 The eight warm-up requests had a 227.28 ms median including first-time metadata reads. The separate 400-query replay matched the Phase 4 snapshot exactly.
+
+## Acoustic robustness
+
+Run these commands with a local FMA Medium archive and matching index. The acoustic benchmark runs the Phase 5 rule and the adaptive rule on the same audio. It uses seeded track order, disjoint exclusions, five-second clips, and the original archive in place. No microphone or external data is required.
+
+```sh
+python benchmarks/acoustics.py --known 100 --unknown 50
+python benchmarks/acoustics.py --skip 750 --known 400 --unknown 200
+python benchmarks/acoustics.py --skip 1350 --known 200 --unknown 100
+python benchmarks/api.py --requests 40 --compare
+```
+
+The first 150 names were used for tuning, the next 600 for development and the following 600 for regression analysis. The final validation uses 300 fresh names starting at 1,350. Each output (for example `reports/acoustics-1350.json`) records per-condition gains, losses, wrong IDs, held-out false matches and timings. A gain or loss is a change in correct track identification. Each track appears in eight correlated conditions. Report them individually. Different audio library versions can change the MP3 and pitch tests.
+
+For a Phase 5 snapshot, use `benchmarks/replay.py`. Compare it with an earlier fixed snapshot using `--baseline`. To measure improvements, generate a separate snapshot with `--adaptive` without that equality check. HTTP comparison runs alternate fixed, adaptive, adaptive and fixed at each concurrency to limit ordering effects. See [results and assumptions](../docs/acoustics.md).

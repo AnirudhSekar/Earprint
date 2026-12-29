@@ -8,12 +8,20 @@ HOP = 160
 TAPER = np.hanning(512).astype("f")
 
 
-def landmarks(audio: np.ndarray) -> np.ndarray:
+def landmarks(audio: np.ndarray, *, pitch: float = 1.0) -> np.ndarray:
     if len(audio) < 512:
         return np.empty(0, "<u4")
     windows = np.lib.stride_tricks.sliding_window_view(audio, 512)[::HOP]
     if len(windows) > 2048:
         raise ValueError("Expected clips up to 41 seconds")
+    if pitch != 1.0:
+        # Compensate for pitch changes without changing the frame clock.
+        source = (np.arange(512) - 256) / pitch + 256
+        lo = np.floor(source).astype(int)
+        weight = (source - lo).astype("f")
+        windows = (
+            windows[:, lo.clip(0, 511)] * (1 - weight) + windows[:, (lo + 1).clip(0, 511)] * weight
+        )
     power = np.abs(rfft(windows * TAPER))[:, :256]
     power[:, :3] = 0
     # Keep local maxima in six frequency bands, then pair nearby events.

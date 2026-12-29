@@ -45,7 +45,7 @@ HTTP 200 returns a JSON object. For example, a successful response could look li
 }
 ```
 
-The offset is relative to the indexed excerpt. The matcher takes the stronger of two frame alignments and requires at least 12 votes. Confidence is the winning vote count divided by the 600-vote budget, capped at 1. It measures fingerprint support and is not a calibrated probability. Sparse clips can score low even for correct matches. Unknown and silent audio produce `no_match` and `silent` respectively, with null track fields and zero votes and confidence.
+The offset is relative to the indexed excerpt. The [adaptive matcher](acoustics.md) evaluates temporal coverage, competitor votes and agreement across frame origins. Enable it with `POST /recognize?adaptive=true`. Omitting this parameter retains the two-pass 12-vote rule. Confidence is the winning vote count divided by a fixed 600-vote reference budget, capped at 1. It measures fingerprint support and is not a calibrated probability. Retries use at most 384 votes, so their reported scores are at most 0.64. Sparse clips can score low even for correct matches. Unknown and silent audio produce `no_match` and `silent` respectively, with null track fields and zero votes and confidence.
 
 `match_ms` measures matching alone. The metrics average covers successful requests after upload, including decoding, recognition and tag lookup. Each recognition slot covers the entire upload and processing cycle. Blocking processing runs in worker threads. When capacity is exhausted the service returns 429 with a one-second Retry-After header.
 
