@@ -1,9 +1,9 @@
-"""Identify WAV excerpts by voting on aligned spectral peak pairs."""
+"""Identify audio excerpts by voting on aligned spectral peak pairs."""
 
 import argparse
 from collections import Counter, deque
 import sqlite3
-import wave
+import subprocess
 
 import numpy as np
 
@@ -13,15 +13,14 @@ HOP = 128
 
 
 def read_audio(path):
-    with wave.open(str(path), "rb") as source:
-        if source.getsampwidth() != 2:
-            raise ValueError("Expected 16-bit PCM WAV")
-        samples = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2")
-        mono = samples.reshape(-1, source.getnchannels()).mean(axis=1)
-        rate = source.getframerate()
-    if rate != RATE and mono.size:
-        mono = np.interp(np.arange(0, mono.size, rate / RATE), np.arange(mono.size), mono)
-    return mono
+    result = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(path.resolve()),
+         "-map", "0:a:0", "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"],
+        capture_output=True,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors="replace").strip() or "Decode failed")
+    return np.frombuffer(result.stdout, dtype="<i2").astype(float)
 
 
 def fingerprints(samples):
@@ -52,24 +51,48 @@ def initialize(db):
         hash INTEGER, track TEXT, frame INTEGER,
         PRIMARY KEY(hash, track, frame)) WITHOUT ROWID""")
     db.execute("CREATE INDEX IF NOT EXISTS by_track ON prints(track)")
+    db.execute("""CREATE TABLE IF NOT EXISTS indexed (
+        track TEXT PRIMARY KEY, size INTEGER, modified INTEGER, count INTEGER)""")
+
+
+def signature(path):
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns
+
+
+def prepare(path):
+    before = signature(path)
+    pairs = list(fingerprints(read_audio(path)))
+    if not pairs:
+        raise ValueError("No fingerprints found")
+    if before != signature(path):
+        raise ValueError("File changed during processing")
+    return before, pairs
 
 
 def index(db, path):
-    samples = read_audio(path)
+    save(db, path, *prepare(path))
+
+
+def save(db, path, stamp, pairs):
     track = str(path.resolve())
     with db:
         db.execute("DELETE FROM prints WHERE track = ?", (track,))
-        result = db.executemany(
+        db.executemany(
             "INSERT INTO prints VALUES (?, ?, ?)",
-            ((key, track, frame) for key, frame in fingerprints(samples)),
+            ((key, track, frame) for key, frame in pairs),
         )
-        if not result.rowcount:
-            raise ValueError("No fingerprints found")
+        db.execute("INSERT OR REPLACE INTO indexed VALUES (?, ?, ?, ?)",
+                   (track, *stamp, len(pairs)))
 
 
 def identify(db, path):
+    return match_samples(db, read_audio(path))
+
+
+def match_samples(db, samples):
     votes = Counter()
-    for key, frame in fingerprints(read_audio(path)):
+    for key, frame in fingerprints(samples):
         rows = db.execute("SELECT track, frame FROM prints WHERE hash = ?", (key,))
         for track, position in rows:
             if position >= frame:
@@ -101,8 +124,8 @@ def main():
                 print(f"{match[0]} at {match[1]:.3f}s" if match else "No match")
         finally:
             db.close()
-    except (OSError, EOFError, wave.Error, ValueError, sqlite3.Error) as error:
-        parser.error(str(error) or "Invalid WAV file")
+    except (OSError, ValueError, sqlite3.Error) as error:
+        parser.error(str(error) or "Invalid audio file")
 
 
 if __name__ == "__main__":

@@ -3,3 +3,9 @@ __pycache__/
 *.sqlite3*
 .DS_Store
 *.wav
+data/
+*.mp3
+*.flac
+*.m4a
+*.zip
+reports/
