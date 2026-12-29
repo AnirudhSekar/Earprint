@@ -55,3 +55,113 @@ indexes and unused pages. This measures known-track retrieval only. It does
 not establish unknown-track rejection, microphone performance or coverage
 outside the indexed excerpts. Common peaks can make matching slow on large
 libraries. The PNG is an FFmpeg spectrum overview at 8 kHz.
+
+## FMA Medium on a local ZIP
+
+Use Python 3.11+ with the current requirements and FFmpeg. Place your local
+archive at `data/fma_medium.zip`. This workflow has a separate fingerprint
+format and database from the original folder CLI. No audio is extracted to disk.
+
+```sh
+python -m pip install -r requirements.txt
+python medium.py stages --limit 100
+python medium.py stages
+python medium.py benchmark --queries 5000
+python medium.py identify clip.wav
+```
+
+Use `python medium.py index --workers 6` for ingestion alone. Stages use
+100, 1,000, 5,000, 10,000 and 25,000 entries and request 100, 500, 1,000,
+2,500 and 5,000 queries respectively. A seeded shuffle selects nested subsets.
+Rerunning skips completed entries by member name and CRC. Transactions commit
+every 32 files. Failed decodes are retried on subsequent runs. The index and
+stages commands return 1 after finishing if there were failures. See
+`reports/ingest-*.json` for the affected files. Use a separate database
+(`--db`) for each archive and a new `--reports` directory to preserve old results.
+
+The index stores 32-bit frequency-pair, time-gap and frame values in SQLite
+per recording. The search process builds a sorted in-memory table of integer
+track IDs and offsets once per invocation. Identification samples up to 200 eligible
+hashes across the clip with at most 512 postings each and requires six
+aligned votes. The staged benchmark preserves the rarest-hash, four-vote
+baseline. Use `--compare` and the `spread_` entries in `correct_at` at key
+`6` to evaluate the identification default. For unknowns use `spread.false_at`
+at the same key. Call
+`Search.match` repeatedly on a loaded index to avoid paying startup cost per
+query. Input is mono 8 kHz floating-point PCM up to about 41 seconds.
+
+Benchmark reports use separate seeded draws of 3, 5 and 10 second excerpts,
+alternating clean and 10 dB Gaussian noise. Too-short excerpts are skipped.
+Match latency excludes archive access, decoding, noise generation and startup.
+RSS is a snapshot in decimal MB. CPU seconds include worker threads. Summed
+worker times can exceed elapsed time. Database size covers the entire SQLite
+file, even when evaluating a subset. These are known-track tests. They do
+not measure rejection of unknown recordings or real microphone performance.
+
+To compare the rarest 200 eligible landmarks with 200 sampled across the
+clip, run both on identical excerpts. Add an independent rejection test with
+500 recordings excluded from a second search index:
+
+```sh
+python medium.py benchmark --compare --queries 5000 --holdout 500
+```
+
+Keys prefixed with `spread_` use evenly spaced landmarks. The `unknown`
+section counts any identification of a held-out track as a false match.
+Alternate copies of the same recording can affect that number.
+
+## Listen on macOS
+
+Install FFmpeg with AVFoundation support and build the FMA Medium index first.
+The listener reads the SQLite index directly. It uses the ZIP only to look up
+artist and title tags on a successful match.
+
+```sh
+source .venv/bin/activate
+python listen.py --list-devices
+python listen.py --device 0 --seconds 5
+```
+
+Select the number beside the microphone you want. Allow microphone access for
+your terminal if macOS asks. Play an **indexed excerpt** from another device
+when the listener prints “Listening”. The default is one five-second sample.
+Use `--seconds 3` or `--seconds 10` for a different duration. Use `--repeat`
+to capture successive clips until Ctrl-C. Each capture closes before matching,
+so there are short gaps. Microphone PCM stays in memory. The app writes no
+recordings and makes no network requests.
+
+To use an existing clip without opening any input device:
+
+```sh
+python listen.py --file clip.wav
+```
+
+The JSON result reports `match`, `no_match` or `silent`. A hit includes a
+reference path, approximate offset in the indexed excerpt, aligned vote count,
+and any artist/title tags available through ffprobe. Votes are not a probability.
+`match_ms` excludes device setup, capture, loading the database and tag lookup.
+
+The first run builds a memory-mapped cache beside the database, about 513 MiB
+for FMA Medium. It is disposable and rebuilt when the database changes. Use
+`--no-cache` to avoid that disk usage. The original database stays read-only.
+
+### Offline room simulation
+
+```sh
+python room_test.py --budget 200
+python room_test.py --budget 600
+python room_test.py --budget 600 --known 2000 --unknown 1000 --skip 1500
+```
+
+This evaluates five-second excerpts with a band-limited signal, discrete
+reflections, 10 dB Gaussian noise and 0.1% playback drift. Each successive
+condition adds one degradation. The same recording is used across conditions.
+The last command rotates the seeded track order past the first 1,500 tuning
+queries. Unknown recordings are removed from the reference set before building
+the index. JSON reports in `reports/` include single- and dual-alignment runs
+and a vote threshold sweep. This does not model every room or microphone.
+
+The listener uses two frame origins separated by 10 ms and up to 600 eligible
+landmarks per pass. It takes the stronger match if it has at least 12 aligned
+votes. These settings were calibrated on five-second queries. The earlier
+`medium.py identify` command retains its single-pass six-vote baseline.
