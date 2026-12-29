@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+import numpy as np
+from scipy.fft import rfft
+from scipy.ndimage import maximum_filter1d
+
+HOP = 160
+TAPER = np.hanning(512).astype("f")
+
+
+def landmarks(audio: np.ndarray) -> np.ndarray:
+    if len(audio) < 512:
+        return np.empty(0, "<u4")
+    windows = np.lib.stride_tricks.sliding_window_view(audio, 512)[::HOP]
+    if len(windows) > 2048:
+        raise ValueError("Expected clips up to 41 seconds")
+    power = np.abs(rfft(windows * TAPER))[:, :256]
+    power[:, :3] = 0
+    # Keep local maxima in six frequency bands, then pair nearby events.
+    bands = [3, 12, 24, 48, 88, 152, 256]
+    bins = np.stack([power[:, lo:hi].argmax(1) + lo for lo, hi in zip(bands, bands[1:])], axis=1)
+    peaks = np.take_along_axis(power, bins, axis=1)
+    t, b = np.nonzero(
+        (peaks == maximum_filter1d(peaks, 11, axis=0))
+        & (peaks > peaks.max(axis=1, keepdims=True) * 0.035)
+    )
+    f = bins[t, b]
+    i, j = np.arange(len(t))[:, None], np.arange(1, 10)
+    target = np.minimum(i + j, len(t) - 1)
+    gap = t[target] - t[i]
+    valid = (i + j < len(t)) & (gap >= 2) & (gap < 32)
+    key = (f[i] << 13) | (f[target] << 5) | gap
+    return ((key << 11) | t[i])[valid].astype("<u4")
