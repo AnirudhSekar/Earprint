@@ -57,7 +57,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_record_and_openapi(self):
         page = await self.client.get("/record")
         self.assertIn("getUserMedia", page.text)
-        self.assertIn("fetch('/recognize'", page.text)
+        self.assertIn("/recognize?adaptive=true", page.text)
         spec = (await self.client.get("/openapi.json")).json()
         self.assertIn(
             "multipart/form-data", spec["paths"]["/recognize"]["post"]["requestBody"]["content"]
@@ -89,6 +89,19 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             dict(match=1, silent=1, no_match=1),
         )
 
+    async def test_adaptive_opt_in(self):
+        with patch(
+            "earprint.recognition.robust_match", return_value=("sample.mp3", 1.0, 22)
+        ) as matcher:
+            response = await self.client.post("/recognize?adaptive=true", files=self.file)
+            self.assertEqual(response.json()["votes"], 22)
+            matcher.assert_called_once()
+
+    async def test_fixed_mode(self):
+        with patch("earprint.acoustics.passes", side_effect=AssertionError):
+            response = await self.client.post("/recognize", files=self.file)
+            self.assertEqual(response.json()["track"], "sample.mp3")
+
     async def test_invalid_and_oversize(self):
         for payload, status in [
             (b"", 422),
@@ -118,10 +131,10 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         release = threading.Event()
         original = Recognizer.run
 
-        def blocked(engine, data):
+        def blocked(engine, data, adaptive):
             ready.wait()
             release.wait(timeout=10)
-            return original(engine, data)
+            return original(engine, data, adaptive)
 
         with patch.object(Recognizer, "run", blocked):
             pending = [

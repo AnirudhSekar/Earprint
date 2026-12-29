@@ -205,7 +205,14 @@ queries. Unknown recordings are removed from the reference set before building
 the index. JSON reports in `reports/` include single- and dual-alignment runs
 and a vote threshold sweep. This does not model every room or microphone.
 
-The listener uses two frame origins separated by 10 ms and up to 600 eligible
-landmarks per pass. It takes the stronger match if it has at least 12 aligned
-votes. These settings were calibrated on five-second queries. The earlier
+## Acoustic matching
+
+The listener and API can evaluate peaks from two frame origins 10 ms apart.
+For weak or drifting matches they can compensate for small playback and
+pitch changes without rebuilding the reference database. The earlier
 `medium.py identify` command retains its single-pass six-vote baseline.
+
+Use `earprint-listen --adaptive --file clip.wav`, `POST /recognize?adaptive=true`
+or the **Try acoustic compensation** checkbox at `/record`. The default remains
+the Phase 5 matcher because extra trials take longer and can add false matches.
+See [acoustic evaluation](docs/acoustics.md) for validation results and limitations.

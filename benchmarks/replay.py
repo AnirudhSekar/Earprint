@@ -22,6 +22,7 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=Path("data/medium.sqlite3"))
     parser.add_argument("--output", type=Path, default=Path("reports/replay.json"))
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--adaptive", action="store_true", help="Try acoustic compensation")
     args = parser.parse_args()
     baseline = json.loads(args.baseline.read_text()) if args.baseline else None
     if args.baseline and args.output.resolve() == args.baseline.resolve():
@@ -36,7 +37,7 @@ def main() -> None:
             digest = hashlib.sha256(landmarks(audio).tobytes()).hexdigest()
             for label, clip in conditions(audio[15643:55643], rng):
                 start = time.perf_counter()
-                hit = recognize(search, clip)
+                hit = recognize(search, clip, adaptive=args.adaptive)
                 times.append(1000 * (time.perf_counter() - start))
                 rows.append([str(name), digest, label, hit])
     args.output.parent.mkdir(parents=True, exist_ok=True)

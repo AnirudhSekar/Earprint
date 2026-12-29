@@ -33,7 +33,11 @@ def clips(db: Path, archive: Path) -> list[tuple[str, bytes]]:
 
 
 async def measure(
-    client: httpx.AsyncClient, samples: list[tuple[str, bytes]], concurrency: int, requests: int
+    client: httpx.AsyncClient,
+    samples: list[tuple[str, bytes]],
+    concurrency: int,
+    requests: int,
+    adaptive: bool = False,
 ) -> dict:
     gate = asyncio.Semaphore(concurrency)
 
@@ -42,7 +46,9 @@ async def measure(
         async with gate:
             start = perf_counter()
             response = await client.post(
-                "/recognize", files={"file": ("clip.wav", audio, "audio/wav")}
+                "/recognize",
+                params={"adaptive": adaptive},
+                files={"file": ("clip.wav", audio, "audio/wav")},
             )
             response.raise_for_status()
             return (perf_counter() - start) * 1000, response.json()["track"] == name
@@ -52,6 +58,7 @@ async def measure(
     seconds = perf_counter() - start
     ms, correct = zip(*results)
     return dict(
+        adaptive=adaptive,
         concurrency=concurrency,
         requests=requests,
         correct=sum(correct),
@@ -79,7 +86,10 @@ async def run(args: argparse.Namespace) -> None:
             async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=30) as client:
                 health = (await client.get("/health")).json()
                 warmup = await measure(client, samples, 1, len(samples))
-                runs = [await measure(client, samples, n, args.requests) for n in (1, 2, 4)]
+                runs = []
+                for n in (1, 2, 4):
+                    for mode in [False, True, True, False] if args.compare else [False]:
+                        runs.append(await measure(client, samples, n, args.requests, mode))
                 print(json.dumps(dict(health=health, warmup=warmup, runs=runs), indent=2))
         finally:
             server.should_exit = True
@@ -91,6 +101,11 @@ if __name__ == "__main__":
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     parser.add_argument("--archive", type=Path, default=DEFAULT_ARCHIVE)
     parser.add_argument("--requests", type=int, default=40)
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Run fixed/adaptive/adaptive/fixed with the same server and clips",
+    )
     args = parser.parse_args()
     if args.requests < 1:
         parser.error("Requests must be positive")

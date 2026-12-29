@@ -25,6 +25,11 @@ def main() -> int | None:
     parser.add_argument(
         "--file", type=Path, help="Test with a local file without opening a microphone"
     )
+    parser.add_argument(
+        "--adaptive",
+        action="store_true",
+        help="Try acoustic compensation for noisy or altered clips",
+    )
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument(
         "--repeat", action="store_true", help="Take successive samples until Ctrl-C"
@@ -56,7 +61,7 @@ def main() -> int | None:
                 )
             audio = capture(args.device, args.seconds, args.file)
             start = time.perf_counter()
-            result = recognize(search, audio)
+            result = recognize(search, audio, adaptive=args.adaptive)
             result["match_ms"] = round(1000 * (time.perf_counter() - start), 2)
             result["duration_s"] = len(audio) / RATE
             del audio
