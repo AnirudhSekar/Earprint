@@ -1,8 +1,8 @@
-from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 import wave
+from pathlib import Path
 
 import numpy as np
 

@@ -1,7 +1,7 @@
 # Earprint
 
 Index WAV, MP3, FLAC and M4A recordings and identify a clip from your local library.
-Python 3.10+, NumPy and FFmpeg on PATH (macOS `brew install ffmpeg`) are required.
+Python 3.10+ and FFmpeg on PATH (macOS `brew install ffmpeg`) are required.
 
 ```sh
 python3 -m venv .venv
@@ -11,6 +11,33 @@ python -m unittest -v
 python earprint.py index recording.wav
 python earprint.py identify clip.wav
 ```
+
+## Package and developer workflow
+
+The package configuration in `pyproject.toml` defines dependencies. The requirements file installs the package in editable mode. The original Python scripts still work.
+
+| Installed command | Original script | Purpose |
+|---|---|---|
+| `earprint` | `earprint.py` | Index or identify a file |
+| `earprint-catalog` | `catalog.py` | Process folders and create spectrograms |
+| `earprint-medium` | `medium.py` | Index and evaluate an FMA archive |
+| `earprint-listen` | `listen.py` | Recognize microphone or file input |
+| `earprint-room` | `room_test.py` | Simulate acoustic conditions offline |
+
+Run the same checks as GitHub Actions with FFmpeg on PATH.
+
+```sh
+python -m pip install -e ".[dev]"
+ruff check .
+ruff format --check .
+mypy src/earprint
+python -m unittest discover -s tests -v
+python benchmarks/synthetic.py
+```
+
+See the [architecture decisions](docs/architecture.md) and [benchmark instructions](benchmarks/README.md).
+
+## Single-file recognition
 
 Repeat the index command for each recording. Indexing the same absolute path
 replaces its fingerprints. Both commands use earprint.sqlite3 in the current
