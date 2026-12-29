@@ -10,6 +10,8 @@ The listener binds to 127.0.0.1. Keep it local. There is no authentication or pe
 
 | Request | Behavior |
 |---|---|
+| GET / | React app when built (see README) |
+| GET /demo | Analyze a local catalog excerpt without writing history. Returns 404 when unavailable |
 | GET /health | Readiness and indexed track count |
 | GET /record | Manual five-second microphone capture in a browser |
 | POST /recognize | One multipart file in the field named `file` |
@@ -50,3 +52,9 @@ The offset is relative to the indexed excerpt. The [adaptive matcher](acoustics.
 `match_ms` measures matching alone. The metrics average covers successful requests after upload, including decoding, recognition and tag lookup. Each recognition slot covers the entire upload and processing cycle. Blocking processing runs in worker threads. When capacity is exhausted the service returns 429 with a one-second Retry-After header.
 
 Malformed multipart data returns 400, oversized requests 413, other content types 415 and missing or invalid audio 422. Uploads have a 20-second timeout and FFmpeg has a 10-second timeout. A timeout returns 408. An unavailable decoder returns 503. Errors include a JSON `detail` field.
+
+## Recognition analysis
+
+Append `?explain=true` to `POST /recognize` to request an additional `analysis` object. Combine with `&adaptive=true` for adaptive recognition. The default response remains unchanged. Analysis includes a peak envelope, quantized spectrum, spectral peak coordinates, selected pairs and the leading candidate’s offset histogram. Each pair contains two frame and frequency-bin coordinates and an alignment flag. Histogram entries contain a frame offset and vote count. The display uses the winning search pass or the strongest rejected candidate. Evidence for a rejected candidate does not imply identification.
+
+The server excludes analysis from history. The browser holds the latest analysis in memory for Explore. Reload to discard it. Keep the service on loopback because these measurements contain information about the audio.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import zipfile
 from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
@@ -11,8 +12,9 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
-from earprint.audio import RATE
+from earprint.audio import RATE, decode
 from earprint.cache import load_index
+from earprint.inspection import Analysis, Inspector
 from earprint.recognition import metadata, recognize
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -34,6 +36,10 @@ class Result(BaseModel):
     )
     duration_seconds: float
     match_ms: float
+
+
+class Explained(Result):
+    analysis: Analysis
 
 
 def decode_upload(data: bytes) -> np.ndarray:
@@ -94,15 +100,34 @@ class Recognizer:
         return metadata(self.archive, name) if self.archive else {}
 
     def run(self, data: bytes, adaptive: bool = False) -> Result:
-        samples = decode_upload(data)
+        return self.process(decode_upload(data), adaptive, False)
+
+    def inspect(self, data: bytes, adaptive: bool) -> Result:
+        return self.process(decode_upload(data), adaptive, True)
+
+    def demo(self) -> Result:
+        if not self.archive:
+            raise FileNotFoundError
+        with zipfile.ZipFile(self.archive) as z:
+            samples = decode(z.read(self.index.names[0]))
+        if len(samples) < RATE:
+            raise ValueError("Reference too short")
+        start = max(0, (len(samples) - 5 * RATE) // 2)
+        return self.process(samples[start : start + 5 * RATE], False, True)
+
+    def process(self, samples: np.ndarray, adaptive: bool, explain: bool) -> Result:
+        inspector = Inspector(self.index) if explain else None
         start = perf_counter()
-        hit = recognize(self.index, samples, adaptive=adaptive)
+        hit = recognize(inspector or self.index, samples, adaptive=adaptive)
         elapsed = (perf_counter() - start) * 1000
         if hit["status"] == "match":
             hit.update(self.tags(hit["track"]))
-        return Result(
+        result = Result(
             **hit,
             duration_seconds=len(samples) / RATE,
             match_ms=round(elapsed, 3),
             confidence=round(min(1.0, hit.get("votes", 0) / 600), 4),
         )
+        if inspector:
+            return Explained(**result.model_dump(), analysis=inspector.describe(samples, hit))
+        return result
