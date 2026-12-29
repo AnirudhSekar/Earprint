@@ -29,7 +29,8 @@ jobs:
       - name: Verify installed commands outside the checkout
         working-directory: ${{ runner.temp }}
         run: |
-          for cmd in earprint earprint-catalog earprint-medium earprint-listen earprint-room; do
+          for cmd in earprint earprint-catalog earprint-medium earprint-listen earprint-room earprint-api; do
             "$cmd" --help
           done
+          python -c "from importlib.resources import files; assert files('earprint').joinpath('record.html').is_file()"
       - run: python benchmarks/synthetic.py

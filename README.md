@@ -12,6 +12,22 @@ python earprint.py index recording.wav
 python earprint.py identify clip.wav
 ```
 
+## Local recognition API
+
+Once the FMA Medium index exists, start the service from the project root.
+
+```sh
+earprint-api
+```
+
+Open [the microphone check](http://127.0.0.1:8000/record) to make a five-second recording, or try a short file in [the API docs](http://127.0.0.1:8000/docs).
+
+```sh
+curl -F "file=@clip.wav" http://127.0.0.1:8000/recognize
+```
+
+The service is local and unauthenticated. See [API behavior, limits and examples](docs/api.md).
+
 ## Package and developer workflow
 
 The package configuration in `pyproject.toml` defines dependencies. The requirements file installs the package in editable mode. The original Python scripts still work.
@@ -22,6 +38,7 @@ The package configuration in `pyproject.toml` defines dependencies. The requirem
 | `earprint-catalog` | `catalog.py` | Process folders and create spectrograms |
 | `earprint-medium` | `medium.py` | Index and evaluate an FMA archive |
 | `earprint-listen` | `listen.py` | Recognize microphone or file input |
+| `earprint-api` | New service | Serve recognition over localhost |
 | `earprint-room` | `room_test.py` | Simulate acoustic conditions offline |
 
 Run the same checks as GitHub Actions with FFmpeg on PATH.
