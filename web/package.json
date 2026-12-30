@@ -8,7 +8,7 @@
     "test": "playwright test",
     "format": "prettier --write src tests *.ts",
     "build:hosted": "tsc --noEmit && vite build --mode hosted --outDir dist",
-    "build:catalog": "VITE_CATALOG=1 npm run build:hosted && python ../scripts/catalog.py --db ../data/medium.sqlite3 --archive ../data/fma_medium.zip --output dist/catalog && npm run audit:catalog",
+    "build:catalog": "VITE_CATALOG=1 npm run build:hosted && python ../scripts/catalog.py --db ../data/medium.sqlite3 --archive ../data/fma_medium.zip --output dist/catalog && python ../scripts/contours.py --archive ../data/fma_medium.zip --catalog dist/catalog && npm run audit:catalog",
     "audit:catalog": "esbuild tests/audit.ts --platform=node --bundle --outfile=node_modules/.cache/audit.cjs && node node_modules/.cache/audit.cjs"
   },
   "dependencies": {

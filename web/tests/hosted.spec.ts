@@ -200,3 +200,136 @@ sys.stdout.buffer.write(b.getvalue())`,
     ),
   ).toEqual([]);
 });
+
+test("lyrics tolerate a missed word, keep text private and require a click to share", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const calls: string[] = [];
+  page.on("request", (r) => calls.push(r.url()));
+  await page.getByRole("button", { name: "Lyrics", exact: true }).click();
+  await page.locator("input[type=file]").setInputFiles([
+    {
+      name: "Signal.lrc",
+      mimeType: "text/plain",
+      buffer: Buffer.from("[00:00.10] amber lanterns drifting along the bay"),
+    },
+    {
+      name: "Other.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("every house on this hill"),
+    },
+  ]);
+  await expect(page.getByText("2 files · Replace")).toBeVisible();
+  await page
+    .getByLabel("Lyrics", { exact: true })
+    .fill("Amber lanterns along the bay");
+  await page.getByRole("button", { name: "Search lyrics" }).click();
+  await expect(page.getByText("Signal", { exact: true })).toBeVisible();
+  await expect(page.getByText("Other", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Search Apple Music")).toHaveAttribute(
+    "href",
+    /term=Amber%20lanterns/,
+  );
+  expect(
+    calls.filter((x) => x.includes("lanterns") || x.includes("apple.com")),
+  ).toEqual([]);
+});
+test("dictation refuses speech engines without a local-only option", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "SpeechRecognition", {
+      value: class {
+        start() {
+          throw Error("must not start");
+        }
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Lyrics", exact: true }).click();
+  await page.getByText("Dictate").click();
+  await expect(page.getByText(/Type the words instead/)).toBeVisible();
+});
+test("melody matches a private pitch contour at a different key and speed", async ({
+  page,
+}) => {
+  const tone = (shift: number, step: number) => ({
+    name: "Beacon.wav",
+    mimeType: "audio/wav",
+    buffer: execFileSync("python", [
+      "-c",
+      `
+import numpy as np, soundfile as sf, io, sys
+bins=np.random.default_rng(714).integers(22,50,50)
+x=np.concatenate([.2*np.sin(np.arange(${step})*2*np.pi*b*${shift}/1024) for b in bins])
+buf=io.BytesIO()
+sf.write(buf,x,8000,format="WAV")
+sys.stdout.buffer.write(buf.getvalue())`,
+    ]),
+  });
+  await page.goto("/#library");
+  await page.getByRole("button", { name: "My library", exact: true }).click();
+  await page.locator("input[type=file]").last().setInputFiles(tone(1, 1600));
+  await expect(page.getByText("Beacon.wav").first()).toBeVisible();
+  await page.locator(".launch").click();
+  await page.getByRole("button", { name: "Melody", exact: true }).click();
+  await page.locator("input[type=file]").last().setInputFiles(tone(1.2, 1760));
+  await expect(page.locator(".suggestions")).toContainText("Beacon.wav");
+  await page
+    .locator("input[type=file]")
+    .last()
+    .setInputFiles(noise(33, 0, 32000));
+  await expect(page.getByRole("alert")).toContainText("6–15");
+});
+
+test("on-device speech produces an editable, opt-in search", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    class Local {
+      processLocally = false;
+      onresult: any;
+      onend: any;
+      start() {
+        if (!this.processLocally) throw Error();
+        setTimeout(() => {
+          this.onresult({
+            results: [[{ transcript: "rust on the instruments" }]],
+          });
+          this.onend();
+        }, 1);
+      }
+    }
+    Object.defineProperty(window, "SpeechRecognition", { value: Local });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Lyrics", exact: true }).click();
+  await page.getByText("Dictate").click();
+  const field = page.getByLabel("Lyrics", { exact: true });
+  await expect(field).toHaveValue("rust on the instruments");
+  await field.fill("dust on the instruments");
+  await expect(page.getByRole("link", { name: "Apple Music" })).toHaveAttribute(
+    "href",
+    "https://music.apple.com/us/search?term=dust%20on%20the%20instruments",
+  );
+  await page.getByRole("button", { name: "Recording", exact: true }).click();
+  await expect(page.getByText("Tap to identify")).toBeVisible();
+});
+
+test("public melody verifies descriptors without downloading acoustic shards", async ({
+  page,
+}) => {
+  const files: string[] = [];
+  page.on("request", (r) => files.push(r.url()));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Melody", exact: true }).click();
+  await page
+    .locator("input[type=file]")
+    .last()
+    .setInputFiles(noise(5, 0, 64000));
+  await expect(page.locator(".suggestions")).toContainText("Signal 000003");
+  expect(files.some((s) => s.endsWith(".motion"))).toBeTruthy();
+  expect(files.some((s) => s.endsWith(".bin"))).toBeFalsy();
+});
