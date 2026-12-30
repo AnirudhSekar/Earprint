@@ -7,7 +7,9 @@
     "dev": "vite",
     "test": "playwright test",
     "format": "prettier --write src tests *.ts",
-    "build:hosted": "tsc --noEmit && vite build --mode hosted --outDir dist"
+    "build:hosted": "tsc --noEmit && vite build --mode hosted --outDir dist",
+    "build:catalog": "VITE_CATALOG=1 npm run build:hosted && python ../scripts/catalog.py --db ../data/medium.sqlite3 --archive ../data/fma_medium.zip --output dist/catalog && npm run audit:catalog",
+    "audit:catalog": "esbuild tests/audit.ts --platform=node --bundle --outfile=node_modules/.cache/audit.cjs && node node_modules/.cache/audit.cjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.0",

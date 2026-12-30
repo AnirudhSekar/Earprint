@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Waves } from "./waves";
 import { Explorer } from "./explorer";
+import * as catalog from "./catalog";
 import * as local from "./browser";
 import {
   browserOnly,
@@ -78,7 +79,11 @@ function App() {
   const job = useRef<AbortController | null>(null);
   const [reference, setReference] = useState("");
   const refPicker = useRef<HTMLInputElement>(null);
-  const needsReference = browserOnly && !reference;
+  const hasCatalog = browserOnly && import.meta.env.VITE_CATALOG === "1";
+  const [custom, setCustom] = useState(false);
+  const [progress, setProgress] = useState("");
+  const useCatalog = hasCatalog && !custom;
+  const needsReference = browserOnly && !reference && !useCatalog;
   const busy = phase !== "idle";
   const refresh = () =>
     !hosted &&
@@ -114,13 +119,20 @@ function App() {
     setPhase("searching");
     const form = new FormData();
     form.append("file", blob, blob instanceof File ? blob.name : "recording");
-    const r = browserOnly
-      ? await local.identify(blob)
-      : await api<Session>("/recognize?explain=true&adaptive=" + adaptive, {
-          method: "POST",
-          body: form,
-          signal: token.signal,
-        });
+    setProgress("");
+    const r = useCatalog
+      ? await catalog.recognize(
+          await local.decode(blob, 15),
+          token.signal,
+          setProgress,
+        )
+      : browserOnly
+        ? await local.identify(blob)
+        : await api<Session>("/recognize?explain=true&adaptive=" + adaptive, {
+            method: "POST",
+            body: form,
+            signal: token.signal,
+          });
     if (token.signal.aborted) return;
     if (hosted) {
       const { analysis, ...summary } = r;
@@ -267,6 +279,14 @@ function App() {
     <div className="details">
       <span>{nameOf(selected)}</span>
       <small>{subtitle(selected)}</small>
+      {selected.ties && (
+        <details>
+          <summary>{selected.ties.length} equally strong matches</summary>
+          {selected.ties.map((item) => (
+            <p key={item}>{item}</p>
+          ))}
+        </details>
+      )}
       <div className="stats">
         {[
           ["Duration", selected.duration_seconds.toFixed(1) + " s"],
@@ -307,7 +327,9 @@ function App() {
           <div className="health">
             <i className={!browserOnly && health === null ? "off" : ""} />
             {browserOnly
-              ? "On device"
+              ? useCatalog
+                ? "FMA Medium"
+                : "On device"
               : health === null
                 ? "Connecting"
                 : health.toLocaleString("en-US") + " tracks"}
@@ -383,7 +405,7 @@ function App() {
                       : phase === "waiting"
                         ? "Allow microphone access"
                         : phase === "searching"
-                          ? "Finding fingerprints…"
+                          ? progress || "Finding fingerprints…"
                           : needsReference
                             ? "Add a reference clip"
                             : "Tap to identify"}
@@ -396,6 +418,9 @@ function App() {
                         : "Listen for " +
                           duration +
                           " seconds or upload a short audio clip." +
+                          (useCatalog
+                            ? " Search 24,982 tracks with up to 98 MB of index data."
+                            : "") +
                           (origin ? " Audio is sent to " + origin + "." : "")}
                   </p>
                 </div>
@@ -450,6 +475,18 @@ function App() {
                     }
                   }}
                 />
+                {hasCatalog && !busy && !selected && !reference && (
+                  <div className="actions">
+                    <button
+                      onClick={() => {
+                        setCustom(!custom);
+                        setError("");
+                      }}
+                    >
+                      {custom ? "Search FMA Medium" : "Use my own reference"}
+                    </button>
+                  </div>
+                )}
                 {reference && !busy && (
                   <div className="actions">
                     <small style={{ overflowWrap: "anywhere" }}>
@@ -459,6 +496,7 @@ function App() {
                       onClick={() => {
                         local.clearReference();
                         setReference("");
+                        setCustom(false);
                         setSelected(null);
                       }}
                     >
@@ -619,11 +657,23 @@ function App() {
       <footer>
         <span>
           <Database size={13} />{" "}
-          {browserOnly
-            ? "Browser preview"
-            : origin
-              ? "Remote catalog"
-              : "Local catalog"}
+          {browserOnly ? (
+            useCatalog ? (
+              <a
+                href="/catalog-credits.txt"
+                target="_blank"
+                rel="noreferrer"
+              >
+                FMA Medium · Defferrard et al.
+              </a>
+            ) : (
+              "Browser preview"
+            )
+          ) : origin ? (
+            "Remote catalog"
+          ) : (
+            "Local catalog"
+          )}
         </span>
         <span>•</span>
         {origin

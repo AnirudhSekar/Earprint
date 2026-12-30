@@ -1,0 +1,8 @@
+FMA Medium — Free Music Archive
+Michaël Defferrard, Kirell Benzi, Pierre Vandergheynst and Xavier Bresson
+FMA: A Dataset for Music Analysis (ISMIR 2017)
+https://github.com/mdeff/fma
+Metadata license: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Earprint extracts track IDs, titles and artists, trims long tags and computes
+a sampled fingerprint index. No original recordings are distributed.

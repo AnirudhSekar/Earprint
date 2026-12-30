@@ -1,22 +1,56 @@
 # Earprint hosting
 
-[Public browser preview](https://earprint-gules.vercel.app) runs without a backend.
-Select one 1–40 second reference, then upload or record a 1–15 second excerpt.
-Files must be supported by the browser and under 8 MiB. The tab holds reference
-fingerprints and recent results in memory. Reloading clears both. The demo
-generates a reproducible noise signal. The single-reference matcher uses a
-simplified voting threshold without adaptive passes. Its results are independent
-of the Python catalog benchmarks.
+[Public app](https://earprint-gules.vercel.app) recognizes excerpts from 24,982
+indexed FMA Medium recordings. Try a five-second excerpt from the indexed
+30-second segment. Browser decoding depends on codec support. The app accepts
+1–15 seconds (8 MiB maximum). Audio stays in the tab. To use a different
+recording, choose **Use my own reference** and select 1–40 seconds of audio.
+The algorithm demo uses synthetic noise.
 
-## Static deployment
+## Static catalog release
 
-Run `npm --prefix web ci` and `npm --prefix web run build:hosted`.
-Serve only `web/dist`. For a Vercel Git integration choose web as the root
-directory and use web/vercel.json. The initial deployment was a static upload.
-To update manually, copy dist to a clean directory and link that directory to
-the existing earprint project with Vercel CLI before running `vercel deploy --prod`.
-Leave VITE_API_ORIGIN unset for browser-only matching. No AWS account is required.
-The normal `npm --prefix web run build` still targets the local Python service.
+Use Node 24, npm and the activated editable Python environment from the README.
+Keep the local ZIP and its matching compact database under data/. The generated
+assets are excluded from Git. Leave VITE_API_ORIGIN unset.
+
+```sh
+python -m pip install mutagen==1.48.1
+npm --prefix web ci
+npm --prefix web run build:catalog
+python -m http.server 8787 --bind 127.0.0.1 --directory web/dist
+```
+
+The build extracts IDs and short title and artist fields, samples keys, packs
+the index and audits all 24,982 entries. The audit checks checksums, coverage
+and self-retrieval from up to 40 stored pairs per track, accepting ties. It
+does not test every possible excerpt. To repeat just the audit use
+`npm --prefix web run audit:catalog`. The source archive is never deployed.
+
+Deploy **only web/dist** from a clean staging directory linked to the existing
+Vercel earprint project. Check total size against [Vercel limits](https://vercel.com/docs/limits)
+before deploying. A source-only Git build or `npm --prefix web run build:hosted`
+produces the smaller reference-only preview. Do not replace the catalog deployment
+with that build. The normal build still targets the Python app.
+
+## How the index works
+
+The exporter omits keys with over 512 occurrences and retains every third key.
+It adds eligible keys from tracks left with fewer than 100 entries. Each posting
+uses 15 track bits and 11 frame bits. Four postings share one byte for their
+upper bits. Each of four files contains little-endian counts followed by the
+low bytes and the shared high bytes. The browser verifies SHA-256 before use.
+
+The first query loads a track table and fetches successive files until there
+is a strong lead or all four are loaded. The tab reuses loaded files and the
+browser can cache content-addressed assets. Cold searches can transfer up to
+98 MB. Traffic counts toward the shared [Hobby allowance](https://vercel.com/docs/plans/hobby).
+A new deployment, cache eviction or a different device can require another download.
+
+The matcher votes on track and offset for two frame origins. It tries up to fourteen more
+origins if confidence is low. Weak results require at least six votes, separated anchor frames and
+a lead over rivals or corroboration across origins. Strong ties are shown
+with their IDs. Identical source fingerprints cannot uniquely identify an ID.
+See [dataset credits](../web/public/catalog-credits.txt).
 
 ## Optional private backend lab
 

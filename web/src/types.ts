@@ -18,6 +18,7 @@ export type Result = {
   match_ms: number;
   confidence: number;
   votes: number;
+  ties?: string[];
   duration_seconds: number;
 };
 export type Analysis = {
@@ -46,7 +47,9 @@ export function subtitle(r: Result) {
   return r.status === "silent"
     ? "Check your input and try again."
     : r.status === "no_match"
-      ? "Try a clearer clip or enable acoustic compensation."
+      ? browserOnly
+        ? "Try a clearer or longer excerpt."
+        : "Try a clearer clip or enable acoustic compensation."
       : r.artist || "Local catalog";
 }
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
