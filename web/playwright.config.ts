@@ -30,7 +30,7 @@ export default defineConfig({
     },
     {
       command:
-        "VITE_CATALOG=1 npm run build:hosted -- --outDir node_modules/.cache/test-site && python tests/catalog_fixture.py && python -m http.server 8787 --bind 127.0.0.1 --directory node_modules/.cache/test-site",
+        "VITE_WORDS=1 VITE_CATALOG=1 npm run build:hosted -- --outDir node_modules/.cache/test-site && python tests/catalog_fixture.py && python -m http.server 8787 --bind 127.0.0.1 --directory node_modules/.cache/test-site",
       url: "http://127.0.0.1:8787",
       reuseExistingServer: false,
     },

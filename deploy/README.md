@@ -32,6 +32,34 @@ before deploying. A source-only Git build or `npm --prefix web run build:hosted`
 produces the smaller reference-only preview. Do not replace the catalog deployment
 with that build. The normal build still targets the Python app.
 
+## Optional word search for noncommercial research
+
+The public research demo enables the unified speech fallback. Use the
+[musiXmatch word-count dataset](http://millionsongdataset.com/musixmatch/)
+and [Million Song Dataset identifiers](http://millionsongdataset.com/pages/getting-dataset/).
+Keep mxm_dataset_train.txt.zip, mxm_dataset_test.txt.zip and unique_tracks.txt
+in a local directory such as data/msd. Use the research data only within
+its noncommercial research terms. For other deployments omit this step.
+
+Replace the catalog build command above with the following two commands.
+
+```sh
+VITE_WORDS=1 npm --prefix web run build:catalog
+python scripts/words.py data/msd
+```
+
+The 15.5 MB gzip asset stores title and artist metadata with 32 unordered
+term IDs per track. It contains no lyric lines. The browser downloads the same
+asset for every phrase, scores distinctive shared terms by inverse document
+frequency, and groups alternate editions. At least three matches and a weighted
+score of 12 are necessary. A tie favors multiple editions supporting a title.
+This is retrieval by word overlap, so the candidate order is approximate.
+
+The speech worker runs quantized English Whisper locally. The first fallback
+needs internet access for the model and runtime from Hugging Face and jsDelivr.
+If unavailable, the result still accepts typed corrections. Confirm the static
+build includes words.dat and stays within the release budget before deployment.
+
 ## How the index works
 
 The release keeps the same sampled keys as v1. Within each build batch it skips
@@ -65,7 +93,7 @@ The full build runs `scripts/contours.py` after exporting acoustic partitions.
 For each 200 ms step a 128 ms Hann window provides a dominant spectral bin
 from about 86 to 891 Hz. The index stores changes in rounded semitones,
 clipped to one octave, with 127 marking gaps. At 150 bytes per excerpt this
-adds 3,747,300 bytes. The browser fetches this asset only for Melody.
+adds 3,747,300 bytes. The browser fetches this asset only on a melody fallback.
 A worker tests five speeds and multiple offsets. An additional pitch estimate
 uses a harmonic mask to suppress transients and a harmonic sum to estimate the
 fundamental. This is lightweight vocal isolation and can still pick up instruments.

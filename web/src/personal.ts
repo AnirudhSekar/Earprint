@@ -117,11 +117,10 @@ function score(data: Float64Array, pairs: Pair[]) {
 }
 
 export async function identify(
-  blob: Blob,
+  samples: Float32Array,
   signal: AbortSignal,
   progress: (value: string) => void,
 ): Promise<Session> {
-  const samples = await decode(blob, 15);
   const start = performance.now();
   const list = await entries();
   const passes = [0, 80].map((shift) => ({
@@ -151,6 +150,12 @@ export async function identify(
 
   const { item, analysis, selected, postings, votes, best, count, shift } =
     leader;
+  // A single transient can produce many votes at a spurious offset.
+  const regions = new Set(
+    selected
+      .filter((p) => postings.get(key(p))?.includes(p[0] + best))
+      .map((p) => Math.floor(p[0] / 10)),
+  );
   const match = result(
     samples,
     analysis,
@@ -165,7 +170,7 @@ export async function identify(
     "My library",
     shift,
     2,
-    count >= 12,
+    count >= 12 && regions.size >= 3,
   );
 
   if (match.track && ties.length > 1) match.ties = ties;

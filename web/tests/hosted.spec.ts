@@ -1,5 +1,15 @@
+import { gzipSync } from "node:zlib";
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+const speech = "**/speech.worker-*.js";
+test.beforeEach(async ({ page }) => {
+  await page.route(speech, (r) =>
+    r.fulfill({
+      contentType: "text/javascript",
+      body: 'onmessage=()=>postMessage({text:""})',
+    }),
+  );
+});
 function noise(seed: number, start: number, length: number) {
   const buffer = execFileSync("python", [
     "-c",
@@ -201,56 +211,76 @@ sys.stdout.buffer.write(b.getvalue())`,
   ).toEqual([]);
 });
 
-test("lyrics tolerate a missed word, keep text private and require a click to share", async ({
+test("one tap transcribes the same audio and returns an editable song suggestion", async ({
   page,
 }) => {
-  await page.goto("/");
   const calls: string[] = [];
-  page.on("request", (r) => calls.push(r.url()));
-  await page.getByRole("button", { name: "Lyrics", exact: true }).click();
-  await page.locator("input[type=file]").setInputFiles([
+  page.on("request", (r) => calls.push(r.method() + " " + r.url()));
+  await page.route(speech, (r) =>
+    r.fulfill({
+      contentType: "text/javascript",
+      body: 'onmessage=e=>postMessage({text:e.data.length>90000?"amber lanterns along the bay":""})',
+    }),
+  );
+  const vocab = [...Array(51).fill(""), "amber", "lantern", "along", "bay"];
+  const labels = ["Test title · Test artist", ...Array(100).fill("Other")];
+  const rows = new Uint16Array(labels.length * 32);
+  rows.set([51, 52, 53, 54]);
+  await page.route("**/words.dat", (r) =>
+    r.fulfill({
+      body: gzipSync(
+        Buffer.concat([
+          Buffer.from(JSON.stringify([vocab, labels]) + "\n"),
+          Buffer.from(rows.buffer),
+        ]),
+      ),
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByRole("group", { name: "Recognition method" }),
+  ).toHaveCount(0);
+  await page.getByLabel("Start listening").click();
+  await expect(page.locator(".suggestions > span")).toContainText(
+    "Test title",
     {
-      name: "Signal.lrc",
-      mimeType: "text/plain",
-      buffer: Buffer.from("[00:00.10] amber lanterns drifting along the bay"),
+      timeout: 20000,
     },
-    {
-      name: "Other.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from("every house on this hill"),
-    },
-  ]);
-  await expect(page.getByText("2 files · Replace")).toBeVisible();
-  await page
-    .getByLabel("Lyrics", { exact: true })
-    .fill("Amber lanterns along the bay");
-  await page.getByRole("button", { name: "Search lyrics" }).click();
-  await expect(page.getByText("Signal", { exact: true })).toBeVisible();
-  await expect(page.getByText("Other", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Search Apple Music")).toHaveAttribute(
-    "href",
-    /term=Amber%20lanterns/,
   );
   expect(
-    calls.filter((x) => x.includes("lanterns") || x.includes("apple.com")),
-  ).toEqual([]);
+    calls.every((c) => c.startsWith("GET ") && !c.includes("lantern")),
+  ).toBeTruthy();
+  await page.getByText("Match your own lyric files").click();
+  await page.locator(".suggestions input[type=file]").setInputFiles({
+    name: "Signal.lrc",
+    mimeType: "text/plain",
+    buffer: Buffer.from("[00:00.10] amber lanterns drifting along the bay"),
+  });
+  await expect(page.locator(".suggestions > span")).toHaveText("Signal");
+  await page
+    .getByLabel("Lyrics", { exact: true })
+    .fill("corrected phrase goes here");
+  await expect(page.getByText("Search Apple Music")).toHaveAttribute(
+    "href",
+    /term=corrected%20phrase/,
+  );
 });
-test("dictation refuses speech engines without a local-only option", async ({
+test("failed transcription keeps manual corrections available", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "SpeechRecognition", {
-      value: class {
-        start() {
-          throw Error("must not start");
-        }
-      },
-    });
-  });
+  await page.route(speech, (r) =>
+    r.fulfill({
+      contentType: "text/javascript",
+      body: "onmessage=()=>postMessage({error:true})",
+    }),
+  );
   await page.goto("/");
-  await page.getByRole("button", { name: "Lyrics", exact: true }).click();
-  await page.getByText("Dictate").click();
-  await expect(page.getByText(/Type the words instead/)).toBeVisible();
+  await page
+    .locator("input[type=file]")
+    .last()
+    .setInputFiles(noise(57, 0, 32000));
+  await expect(page.getByText(/Transcription unavailable/)).toBeVisible();
+  await expect(page.getByLabel("Lyrics", { exact: true })).toBeEditable();
 });
 test("melody matches a private pitch contour at a different key and speed", async ({
   page,
@@ -274,66 +304,25 @@ sys.stdout.buffer.write(buf.getvalue())`,
   await page.locator("input[type=file]").last().setInputFiles(tone(1, 1600));
   await expect(page.getByText("Beacon.wav").first()).toBeVisible();
   await page.locator(".launch").click();
-  await page.getByRole("button", { name: "Melody", exact: true }).click();
+
   await page.locator("input[type=file]").last().setInputFiles(tone(1.2, 1760));
   await expect(page.locator(".suggestions")).toContainText("Beacon.wav");
-  await page
-    .locator("input[type=file]")
-    .last()
-    .setInputFiles(noise(33, 0, 32000));
-  await expect(page.getByRole("alert")).toContainText("6–15");
 });
-
-test("on-device speech produces an editable, opt-in search", async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    class Local {
-      processLocally = false;
-      onresult: any;
-      onend: any;
-      start() {
-        if (!this.processLocally) throw Error();
-        setTimeout(() => {
-          this.onresult({
-            results: [[{ transcript: "rust on the instruments" }]],
-          });
-          this.onend();
-        }, 1);
-      }
-    }
-    Object.defineProperty(window, "SpeechRecognition", { value: Local });
-  });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Lyrics", exact: true }).click();
-  await page.getByText("Dictate").click();
-  const field = page.getByLabel("Lyrics", { exact: true });
-  await expect(field).toHaveValue("rust on the instruments");
-  await field.fill("dust on the instruments");
-  await expect(page.getByRole("link", { name: "Apple Music" })).toHaveAttribute(
-    "href",
-    "https://music.apple.com/us/search?term=dust%20on%20the%20instruments",
-  );
-  await page.getByRole("button", { name: "Recording", exact: true }).click();
-  await expect(page.getByText("Tap to identify")).toBeVisible();
-});
-
-test("public melody verifies descriptors without downloading acoustic shards", async ({
+test("exact recordings skip the speech model and melody index", async ({
   page,
 }) => {
   const files: string[] = [];
   page.on("request", (r) => files.push(r.url()));
   await page.goto("/");
-  await page.getByRole("button", { name: "Melody", exact: true }).click();
   await page
     .locator("input[type=file]")
     .last()
     .setInputFiles(noise(5, 0, 64000));
-  await expect(page.locator(".suggestions")).toContainText("Signal 000003");
-  expect(files.some((s) => s.endsWith(".motion"))).toBeTruthy();
-  expect(files.some((s) => s.endsWith(".bin"))).toBeFalsy();
+  await expect(page.locator(".details")).toContainText("Signal 000003");
+  expect(
+    files.some((s) => /speech.worker|words.dat|\.motion$/.test(s)),
+  ).toBeFalsy();
 });
-
 test("progress distinguishes catalog tracks from downloaded partitions", async ({
   page,
 }) => {
