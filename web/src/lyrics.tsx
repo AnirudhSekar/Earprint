@@ -2,13 +2,8 @@ import { enabled, lookup } from "./words";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 
-const words = (text: string) =>
-  text
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .match(/[\p{L}\p{N}]+/gu) ?? [];
+import { words, combine } from "./ranking";
+const empty: string[] = [];
 export type Sheet = { name: string; tokens: string[] };
 
 // Local alignment with free leading/trailing words and a one-word edit cost.
@@ -42,7 +37,7 @@ export function findLines(phrase: string, sheets: Sheet[]) {
 
 export function Lyrics({
   initial = "",
-  melodies = [],
+  melodies = empty,
   notice = "",
 }: {
   initial?: string;
@@ -66,22 +61,25 @@ export function Lyrics({
     }
     let live = true;
     setMessage("Looking up words…");
-    const timer = setTimeout(async () => {
-      try {
-        const results = await lookup(tokens);
-        if (live) {
-          setNames(results);
-          setMessage("");
+    const timer = setTimeout(
+      async () => {
+        try {
+          const results = await lookup(tokens, melodies);
+          if (live) {
+            setNames(results);
+            setMessage("");
+          }
+        } catch {
+          if (live) setMessage("Word index unavailable.");
         }
-      } catch {
-        if (live) setMessage("Word index unavailable.");
-      }
-    }, 180);
+      },
+      text === initial ? 0 : 180,
+    );
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [text, notice]);
+  }, [text, notice, melodies, initial]);
   async function add(files: File[]) {
     if (files.length > 200 || files.reduce((n, f) => n + f.size, 0) > 2_000_000)
       return setMessage("Choose up to 200 sheets totaling 2 MB.");
@@ -98,7 +96,7 @@ export function Lyrics({
       setMessage("Could not read the lyric files.");
     }
   }
-  const list = matches.length ? matches : names.length ? names : melodies;
+  const list = matches.length ? matches : combine(names, melodies);
   return (
     <div className="details suggestions">
       <small role="status">
@@ -106,8 +104,10 @@ export function Lyrics({
           ? matches.length
             ? "Your lyric files"
             : names.length
-              ? "Possible lyric matches"
-              : "Possible melodies"
+              ? melodies.length
+                ? "Possible songs"
+                : "Possible lyric matches"
+              : "Possible audio matches"
           : message || "No match found"}
       </small>
       {list[0] && (

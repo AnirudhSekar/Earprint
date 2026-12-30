@@ -1,3 +1,4 @@
+import { buildSearch, combine, words } from "../src/ranking";
 import { test, expect } from "@playwright/test";
 import { Voting } from "../src/voting";
 import { warp, vocalMotion, rank } from "../src/motion";
@@ -42,4 +43,23 @@ test("unvoiced input contributes no pitch evidence", () => {
   const x = new Float32Array(48000);
   expect(vocalMotion(x).every((v) => v === 127)).toBe(true);
   expect(rank(x, [new Int8Array(150)])).toEqual([]);
+});
+
+test("two exact terms need support from a sound-alike or melody", () => {
+  const vocab = [...Array(51).fill(""), "amber", "lantern", "harbor"];
+  const names = ["Winter Rain · Example", ...Array(1000).fill("Other")];
+  const matrix = new Uint16Array(names.length * 32);
+  matrix.set([51, 52, 53]);
+  const find = buildSearch(vocab, names, matrix);
+  expect(find(words("amber lantern alone"))).toEqual([]);
+  expect(find(words("amber lantern harbur"))).toEqual([names[0]]);
+  expect(find(words("amber lantern alone"), ["Winter Rain · Cover"])).toEqual([
+    names[0],
+  ]);
+  expect(find(words("amber harbur harbur"))).toEqual([]);
+  expect(find(words("winter rain amber lantern"))).toEqual([names[0]]);
+  expect(combine([names[0]], ["Winter Rain · Cover", "Bravo"])).toEqual([
+    names[0],
+    "Bravo",
+  ]);
 });

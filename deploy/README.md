@@ -51,11 +51,13 @@ python scripts/words.py data/msd
 The 15.5 MB gzip asset stores title and artist metadata with 32 unordered
 term IDs per track. It contains no lyric lines. The browser downloads the same
 asset for every phrase, scores distinctive shared terms by inverse document
-frequency, and groups alternate editions. At least three matches and a weighted
-score of 12 are necessary. A tie favors multiple editions supporting a title.
+frequency, and groups normalized titles. At least two distinct exact terms
+are required. A third term can be a discounted phonetic match. A title phrase
+or matching audio candidate can also corroborate the two terms. The score
+floor is 14, or 12 with title or audio support.
 This is retrieval by word overlap, so the candidate order is approximate.
 
-The speech worker runs quantized English Whisper locally. The first fallback
+The speech worker runs quantized Whisper Base English locally. The first fallback
 needs internet access for the model and runtime from Hugging Face and jsDelivr.
 If unavailable, the result still accepts typed corrections. Confirm the static
 build includes words.dat and stays within the release budget before deployment.

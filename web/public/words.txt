@@ -6,7 +6,7 @@ musiXmatch dataset, part of the Million Song Dataset (Bertin-Mahieux et al.,
 by this index. Coverage is historical and matches can be incorrect.
 http://millionsongdataset.com/musixmatch/
 
-English transcription runs locally using Xenova/whisper-tiny.en with
+English transcription runs locally using Xenova/whisper-base.en with
 Transformers.js. The browser downloads model files from Hugging Face and
 the inference runtime from jsDelivr. Search words and audio stay on device.
 Only choosing an external search link shares that search with the provider.

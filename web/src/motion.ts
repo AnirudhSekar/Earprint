@@ -105,7 +105,7 @@ export function warp(q: Int8Array, row: Int8Array, start: number) {
           ? 0
           : a === 127 || b === 127
             ? 1
-            : Math.min(1, Math.abs(a - b) * 0.45);
+            : Math.min(1, Math.abs(a - b) * 0.4);
       cur[j] = Math.min(prev[j - 1] + loss, prev[j] + 0.62, cur[j - 1] + 0.62);
     }
     const tmp = prev;
@@ -186,7 +186,14 @@ export function rank(x: Float32Array, rows: Int8Array[]) {
     .sort((a, b) => b[1].similarity - a[1].similarity)
     .slice(0, 96);
   for (const [id, { offset, similarity, q }] of candidates) {
-    const refined = warp(q, rows[id], offset);
+    // Recheck nearby alignments when a singer drifts off the beat.
+    let refined = 0;
+    for (
+      let at = Math.max(0, offset - 2);
+      at <= Math.min(offset + 2, rows[id].length - q.length);
+      at++
+    )
+      refined = Math.max(refined, warp(q, rows[id], at));
     if (scores[id] || refined >= 0.83)
       scores[id] = 0.72 * similarity + 0.28 * refined;
   }

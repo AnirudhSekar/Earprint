@@ -3,7 +3,7 @@ env.allowLocalModels = false;
 env.backends.onnx.wasm!.numThreads = 1;
 env.backends.onnx.wasm!.proxy = false;
 async function load() {
-  return pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en", {
+  return pipeline("automatic-speech-recognition", "Xenova/whisper-base.en", {
     device: "wasm",
     dtype: "q8",
   });

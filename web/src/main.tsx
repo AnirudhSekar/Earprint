@@ -149,7 +149,10 @@ function App() {
       });
     }
     if (token.signal.aborted) return;
-    if (r.status === "no_match" && samples) {
+    const tentative =
+      enabled && !privateMode && r.status === "match" && r.votes < 12;
+    const searching = samples && (r.status === "no_match" || tentative);
+    if (searching) {
       setProgress(
         enabled
           ? "Finding the words…\nFirst use downloads the English speech model"
@@ -162,13 +165,16 @@ function App() {
           : Promise.resolve([]),
       ]);
       if (token.signal.aborted) return;
+      const melodies = tunes.status === "fulfilled" ? tunes.value : [];
+      if (tentative && r.title)
+        melodies.push([r.title, r.artist].filter(Boolean).join(" · "));
       setFallback({
         initial: lyrics.status === "fulfilled" ? lyrics.value : "",
-        melodies: tunes.status === "fulfilled" ? tunes.value : [],
+        melodies,
         notice: lyrics.status === "rejected" ? lyrics.reason.message : "",
       });
     }
-    if (hosted && (r.status !== "no_match" || !samples)) {
+    if (hosted && !searching) {
       const { analysis, ...summary } = r;
       setHistory((rows) => [summary, ...rows].slice(0, 50));
     }

@@ -1,0 +1,79 @@
+import { lookup } from "../src/words";
+import { combine, words } from "../src/ranking";
+import { rank } from "../src/motion";
+import { Catalog } from "../src/catalog";
+
+const file = async (path: string) =>
+  (await fetch("/catalog/" + path)).arrayBuffer();
+async function setup() {
+  const m = await (await fetch("/catalog/manifest.json")).json();
+  const catalog = new Catalog(
+    JSON.parse(new TextDecoder().decode(await file(m.tracks.file))),
+  );
+  const data = await file(m.motion.file);
+  const rows = catalog.tracks.map((_, i) => new Int8Array(data, i * 150, 150));
+  for (const [i, parts] of m.shards.entries())
+    catalog.add(
+      i,
+      await Promise.all(parts.map((p: { file: string }) => file(p.file))),
+      parts,
+    );
+  const visit = catalog.visit.bind(catalog);
+  await lookup([]);
+  return async (id: string, title: string, bytes: string, worker: Worker) => {
+    const audio = new Float32Array(
+      Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)).buffer,
+    );
+    const samples = audio.filter((_, i) => !(i % 2));
+    const excluded = new Set(id === "050460" ? [id, "055286"] : [id]);
+    const skip = (i: number) => excluded.has(catalog.tracks[i][0]);
+    catalog.visit = visit;
+    const control = id
+      ? ((await catalog.recognize(samples)).track?.includes(id) ?? false)
+      : null;
+    catalog.visit = (p, fn) =>
+      visit(p, (j, t) => {
+        if (!skip(j)) fn(j, t);
+      });
+    const r = await catalog.recognize(samples);
+    const start = performance.now();
+    const tunes = rank(
+      samples,
+      rows.map((row, i) => (skip(i) ? new Int8Array() : row)),
+    )
+      .slice(0, 3)
+      .map((x) => catalog.tracks[x.id][1]);
+    const speech = performance.now();
+    const text = await new Promise<string>((resolve, reject) => {
+      worker.onmessage = (e) =>
+        e.data.error
+          ? reject(Error("Model unavailable"))
+          : resolve(e.data.text);
+      worker.onerror = reject;
+      worker.postMessage(audio);
+    });
+    const tokens = words(text);
+    const search = performance.now();
+    if (r.title && r.votes < 12) tunes.push(r.title);
+    const names = tokens.length >= 3 ? await lookup(tokens, tunes) : [];
+    const hits =
+      r.title && r.status === "match" && r.votes >= 12
+        ? [r.title]
+        : combine(names, tunes);
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .split(/ · |[[(]/)[0]
+        .replace(/[^a-z0-9]/g, "");
+    return {
+      control,
+      acousticMs: Math.round(r.match_ms),
+      hit: hits.findIndex((h) => norm(h) === norm(title)) + 1,
+      suggested: hits.length > 0,
+      melodyMs: Math.round(speech - start),
+      speechMs: Math.round(search - speech),
+      searchMs: Math.round(performance.now() - search),
+    };
+  };
+}
+Object.assign(window, { setup });

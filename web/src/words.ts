@@ -1,4 +1,4 @@
-import { stemmer } from "stemmer";
+import { buildSearch } from "./ranking";
 import { decode } from "./browser";
 export const enabled = import.meta.env.VITE_WORDS === "1";
 
@@ -45,52 +45,12 @@ async function load() {
   );
   const matrix = new Uint16Array(data.slice(end + 1).buffer);
   if (matrix.length !== names.length * 32) throw Error();
-  const frequencies = new Uint32Array(vocab.length);
-  for (const term of matrix) frequencies[term]++;
-  const ids = new Map(vocab.map((word, i) => [word, i]));
-  return (query: string[]) => {
-    const weights = new Float32Array(vocab.length);
-    for (const word of query) {
-      const id = ids.get(stemmer(word)) ?? ids.get(word);
-      if (id && id > 50)
-        weights[id] = Math.log(names.length / (1 + frequencies[id]));
-    }
-    const hits = new Map<
-      string,
-      { name: string; score: number; versions: number }
-    >();
-    for (let i = 0; i < names.length; i++) {
-      let count = 0,
-        score = 0;
-      for (let j = i * 32; j < (i + 1) * 32 && matrix[j]; j++) {
-        const weight = weights[matrix[j]];
-        if (weight) {
-          count++;
-          score += weight;
-        }
-      }
-      if (count < 3 || score < 12) continue;
-      // Collapse alternate editions. Prefer the original title when scores tie.
-      const name = names[i],
-        key = name.replace(/\s*\([^)]*\)\s*(?= ·)/g, "").toLowerCase();
-      const prev = hits.get(key);
-      if (!prev || score > prev.score)
-        hits.set(key, { name, score, versions: 1 });
-      else if (score === prev.score) {
-        prev.versions++;
-        if (name.length < prev.name.length) prev.name = name;
-      }
-    }
-    return [...hits.values()]
-      .sort((a, b) => b.score - a.score || b.versions - a.versions)
-      .slice(0, 3)
-      .map((x) => x.name);
-  };
+  return buildSearch(vocab, names, matrix);
 }
 let index: ReturnType<typeof load> | undefined;
-export async function lookup(query: string[]) {
+export async function lookup(query: string[], melodies: string[] = []) {
   try {
-    return (await (index ??= load()))(query);
+    return (await (index ??= load()))(query, melodies);
   } catch {
     index = undefined;
     throw Error("Word index unavailable. Check your connection.");
