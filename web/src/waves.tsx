@@ -41,74 +41,43 @@ export function Waves({
       const t = motion.matches ? 0 : now * 0.00038 * (busy ? 2 : 1);
       ctx.clearRect(0, 0, width, height);
       const mid = height * 0.5;
-      const grad = ctx.createLinearGradient(0, 0, width, 0);
-      [
-        "#13767d",
-        "#23eac9",
-        "#50fcdc",
-        "#56c8fc",
-        "#7388fa",
-        "#af8bfe",
-        "#665ace",
-      ].forEach((c, i) => grad.addColorStop(i / 6, c));
-      ctx.strokeStyle = grad;
-      ctx.globalCompositeOperation = "lighter";
-      if (meter) {
-        meter.getByteTimeDomainData(bins);
-        ctx.globalAlpha = 0.96;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        for (let i = 0; i < bins.length; i++) {
-          const x = (i * width) / (bins.length - 1);
-          const y =
-            mid +
-            Math.max(-mid * 0.78, Math.min(mid * 0.78, (bins[i] - 128) * 3));
-          ctx.lineTo(x, y);
+      const step = width < 650 ? 4 : 5;
+      const span = Math.floor((width * 0.5) / step);
+      if (meter) meter.getByteTimeDomainData(bins);
+      const pulse = (x: number, center: number, sigma: number) =>
+        Math.exp(-Math.pow((x - center) / sigma, 2));
+      for (let i = -span; i <= span; i++) {
+        const x = width / 2 + i * step;
+        const u = i / span,
+          d = Math.abs(u);
+        const phase = u * 32 + Math.sin(t * 1.7 + u * 5) * 0.48;
+        const jitter =
+          Math.sin(i * 381.412 + Math.cos(i * 73) * 74) * 0.5 + 0.5;
+        const signal =
+          0.16 +
+          0.37 * jitter +
+          0.24 * Math.pow(Math.sin(phase * 2.17 + t * 0.52), 2) +
+          0.23 * Math.pow(Math.cos(phase * 0.84 - t), 2);
+        const envelope =
+          0.09 +
+          0.7 * pulse(d, 0.3, 0.14) +
+          0.99 * pulse(d, 0.51 + 0.025 * Math.sin(t), 0.074) +
+          0.52 * pulse(d, 0.69, 0.068) +
+          0.3 * pulse(d, 0.8, 0.036);
+        let amplitude = envelope * signal;
+        if (meter) {
+          const at = Math.floor(((u + 1) / 2) * (bins.length - 1));
+          let peak = 0;
+          for (let j = at; j < Math.min(at + 4, bins.length); j++)
+            peak = Math.max(peak, Math.abs(bins[j] - 128));
+          amplitude = Math.min(1, 0.03 + peak / 38);
         }
-        ctx.stroke();
-      } else {
-        const scale = Math.min(height / 315, Math.max(0.58, width / 1250));
-        for (let j = 0; j < 68; j++) {
-          const v = j / 67,
-            s = v - 0.5;
-          ctx.beginPath();
-          ctx.globalAlpha = 0.12 + 0.37 * Math.pow(Math.abs(2 * s), 3);
-          ctx.lineWidth = 0.75;
-          for (let x = 0; x <= width + 3; x += 3) {
-            const u = x / width,
-              a = u * 2 * Math.PI;
-            const swell = 0.55 + 0.45 * Math.cos(a * 2.6 + 1.95);
-            const curve =
-              Math.sin(a * 2.45 - 0.8 + 0.28 * Math.sin(t) + s * 2.6) *
-                (0.28 + swell * 0.8) +
-              0.3 *
-                Math.sin(a * 4.6 + 1.35 + s * 1.6 - 0.4 * Math.sin(t * 0.8));
-            const ripple = Math.sin(a * 1.1 + t + s * 3.7) * 14;
-            const y =
-              mid +
-              scale *
-                (curve * (82 + 20 * Math.cos(a * 2.2 + t * 0.5)) +
-                  ripple +
-                  32 * s * Math.sin(a * 3.7 + 0.6 * t));
-            ctx.lineTo(x, y);
-          }
-          ctx.stroke();
-        }
-      }
-      ctx.fillStyle = grad;
-      for (let i = 0; i < 285; i++) {
-        const x = (Math.sin(i * 19.37) * 0.5 + 0.5) * width;
-        const y =
-          mid +
-          Math.cos(i * 33.07) * height * 0.43 * Math.sin(i * 3.7) +
-          Math.cos(i + t) * 6;
-        ctx.globalAlpha = 0.12 + 0.34 * (0.5 + 0.5 * Math.sin(i + t));
-        ctx.beginPath();
-        ctx.arc(x, y, i % 7 === 0 ? 1.35 : 0.72, 0, 7);
-        ctx.fill();
+        const h = Math.max(1, amplitude * mid * 0.77);
+        ctx.fillStyle = meter || busy ? "#ff7443" : "#f08258";
+        ctx.globalAlpha = (0.34 + 0.56 * signal) * Math.min(1, (1 - d) * 6);
+        ctx.fillRect(x - 1, mid - h, 2, h * 2);
       }
       ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
     };
     id = requestAnimationFrame(paint);
     return () => {

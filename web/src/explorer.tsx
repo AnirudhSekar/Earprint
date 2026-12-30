@@ -72,14 +72,14 @@ export function Explorer({
       el.height = h * d;
       const c = el.getContext("2d")!;
       c.scale(d, d);
-      const mint = "#64f4d3",
-        purple = "#b591ff";
+      const mint = "#ff8456",
+        purple = "#c9bda6";
       const grad = c.createLinearGradient(0, 0, w, 0);
       grad.addColorStop(0, mint);
       grad.addColorStop(1, purple);
       c.fillStyle = grad;
       c.lineWidth = 1;
-      c.strokeStyle = "#273242";
+      c.strokeStyle = "#343433";
       for (let i = 1; i < 6; i++) {
         c.beginPath();
         c.moveTo(0, (h * i) / 6);
@@ -126,12 +126,12 @@ export function Explorer({
           const bc = buf.getContext("2d")!,
             image = bc.createImageData(buf.width, 256);
           const colors = [
-            [9, 13, 23],
-            [28, 27, 63],
-            [76, 48, 145],
-            [66, 116, 205],
-            [76, 222, 204],
-            [245, 255, 218],
+            [14, 14, 15],
+            [42, 33, 38],
+            [105, 54, 49],
+            [187, 75, 42],
+            [255, 151, 78],
+            [255, 243, 211],
           ];
           a.spectrum.forEach((bins, n) =>
             bins.forEach((v, k) => {
@@ -174,7 +174,7 @@ export function Explorer({
             if ((i * 37) % 100 < links)
               line(
                 p,
-                stage === 4 ? "#b897ff87" : p[4] ? "#5efadcbd" : "#8594ab35",
+                stage === 4 ? "#d6cab587" : p[4] ? "#ff854abb" : "#8594ab35",
                 1,
               );
           });

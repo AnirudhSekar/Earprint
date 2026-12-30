@@ -56,7 +56,7 @@ the cache. Traffic counts toward the shared [Hobby allowance](https://vercel.com
 
 ## Incremental releases
 
-Keep a complete v2 catalog outside web/dist before rebuilding. For additions,
+Keep a complete v2 or v3 catalog outside web/dist before rebuilding. For additions,
 use a compact database and matching ZIP containing **only new, unique FMA IDs**.
 From the repository root with the Python environment activated, run
 
@@ -71,9 +71,21 @@ track numbers after existing IDs and emits additional posting lists, an updated
 directory, track table and manifest. Publish the entire new directory together.
 On reload the browser needs only changed assets for the partitions it queries.
 For corrections, deletions or consolidating many small additions, run a full
-build. Track numbers allow 32,768 entries and the exporter caps the catalog at
-98 MB. Either limit can stop growth. Update the displayed size estimate when
+build. Version 3 stores the first track number alongside each partition.
+Each batch supports 32,768 entries and the matcher supports 524,288 total.
+The release exporter enforces a 98 MB budget. Metadata rows contain an ID,
+title, artist and optionally a MusicBrainz recording UUID. Update the displayed size estimate when
 changing catalog size. Never publish the ZIP, database or test fixtures.
+
+## Capacity check
+
+Run `python benchmarks/capacity.py --dense` after installing the web dependencies.
+The benchmark uses a temporary directory with a higher size limit. Four batches of
+25,000 synthetic tracks with 1,120 postings each occupied 318.1 MB. Building took
+19.39 seconds and auditing took 38.91 seconds locally. All 100,000 IDs were
+retrieved without ties. The default sparse test uses 120 postings per track
+and occupied 50.2 MB. These checks exercise partition addressing and storage.
+Use real audio to evaluate recognition quality.
 
 ## Browser benchmark
 

@@ -18,6 +18,7 @@ export type Result = {
   match_ms: number;
   confidence: number;
   votes: number;
+  recordingId?: string;
   ties?: string[];
   duration_seconds: number;
 };

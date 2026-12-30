@@ -35,7 +35,7 @@ def batch(args):
     return list(tags(*args))
 
 
-def pack(index, hashes, counts, first_id):
+def pack(index, hashes, counts):
     """Sparse directory plus Rice-coded gaps within each sorted posting list."""
     lengths = counts[hashes]
     entries = ((hashes << 10) | lengths.astype(np.uint32)).astype("<u4")
@@ -46,7 +46,7 @@ def pack(index, hashes, counts, first_id):
     starts = ends - lengths
     positions = np.repeat(index.offsets[hashes] - starts, lengths) + np.arange(ends[-1])
     values = index.postings[positions]
-    words = (((values >> 12) + first_id) << 11) | (values & 2047)
+    words = ((values >> 12) << 11) | (values & 2047)
     gaps = np.diff(words, prepend=0)
     gaps[starts] = words[starts]
     # The reader derives the remainder width from the same 26-bit universe.
@@ -61,8 +61,8 @@ def pack(index, hashes, counts, first_id):
     return header + np.packbits(bits, bitorder="little").tobytes()
 
 
-def export(index, metadata, out, minimum=12, base=None):
-    """Build a fresh release or append a disjoint set of track IDs to a v2 release."""
+def export(index, metadata, out, minimum=12, base=None, *, ceiling=98_000_000):
+    """Build a fresh release or append a disjoint set of track IDs to a v2 or v3 release."""
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         raise ValueError("Use a fresh output directory for each release")
@@ -84,21 +84,24 @@ def export(index, metadata, out, minimum=12, base=None):
     previous = []
     if base:
         manifest = json.loads((base / "manifest.json").read_text())
-        if manifest["version"] != 2 or len(manifest["shards"]) != 64:
-            raise ValueError("Expected a v2 catalog")
+        if manifest["version"] not in (2, 3) or len(manifest["shards"]) != 64:
+            raise ValueError("Expected a v2 or v3 catalog")
         previous = json.loads(verified(manifest["tracks"]))
         directory = np.unpackbits(
             np.frombuffer(verified(manifest["directory"]), dtype="u1"), bitorder="little"
         )
         for i, parts in enumerate(manifest["shards"]):
-            shards[i] = [asset(verified(item), ".bin") for item in parts]
+            shards[i] = [
+                dict(asset(verified(item), ".bin"), first=item.get("first", 0)) for item in parts
+            ]
     combined = previous + metadata
     if (
-        len(combined) > 32768
+        len(metadata) > 32768
+        or len(combined) > 524288
         or len(metadata) != len(index.names)
         or len(set(t[0] for t in combined)) != len(combined)
     ):
-        raise ValueError("Expected unique track IDs and at most 32768 tracks")
+        raise ValueError("Expected unique IDs, up to 32,768 new tracks and 524,288 total")
     if [Path(name).stem for name in index.names] != [t[0] for t in metadata]:
         raise ValueError("Metadata order differs from the database")
     counts = np.diff(index.offsets)
@@ -124,15 +127,15 @@ def export(index, metadata, out, minimum=12, base=None):
     for i, parts in enumerate(shards):
         selected = included[group == i]
         if len(selected):
-            parts.append(asset(pack(index, selected, counts, len(previous)), ".bin"))
+            parts.append(dict(asset(pack(index, selected, counts), ".bin"), first=len(previous)))
     tracks = asset(
         json.dumps(combined, ensure_ascii=False, separators=(",", ":")).encode(), ".json"
     )
     routing = asset(np.packbits(directory, bitorder="little").tobytes(), ".mapdata")
-    manifest = dict(version=2, count=len(combined), tracks=tracks, directory=routing, shards=shards)
+    manifest = dict(version=3, count=len(combined), tracks=tracks, directory=routing, shards=shards)
     size = sum(p.stat().st_size for p in out.iterdir()) + len(json.dumps(manifest))
     print(size, "bytes")
-    if size > 98_000_000:
+    if size > ceiling:
         raise ValueError("Catalog exceeds upload budget")
     (out / "manifest.json").write_text(json.dumps(manifest))
 
@@ -145,7 +148,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--base",
         type=Path,
-        help="Prior v2 directory. Supply only new tracks in --db and --archive.",
+        help="Prior v2/v3 directory. Supply only new tracks in --db and --archive.",
     )
     parser.add_argument(
         "--metadata",

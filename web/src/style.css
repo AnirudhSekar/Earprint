@@ -14,13 +14,13 @@
 }
 :root {
   color-scheme: dark;
-  --mint: #69f4d0;
-  --ink: #090d12;
-  --text: #f2f6fa;
-  --dim: #9da9b8;
+  --accent: #ff7847;
+  --ink: #101011;
+  --text: #f5f3ef;
+  --dim: #aaa8a5;
   --edge: #ffffff16;
-  --panel: #10161e;
-  --lav: #b4a1ff;
+  --panel: #181819;
+  --lav: #d8cab8;
   font:
     15px Inter,
     system-ui,
@@ -62,7 +62,7 @@ button {
 a:focus-visible,
 button:focus-visible,
 input:focus-visible {
-  outline: 3px solid #a99aff;
+  outline: 3px solid #ff8755;
   outline-offset: 5px;
 }
 button:disabled {
@@ -151,14 +151,6 @@ footer span,
   letter-spacing: -1.3px;
   gap: 11px;
 }
-.logo span {
-  gap: 3px;
-}
-.logo i {
-  width: 3px;
-  border-radius: 3px;
-  background: var(--mint);
-}
 nav {
   gap: 8px;
   position: absolute;
@@ -178,12 +170,12 @@ nav a:hover,
   color: white;
 }
 nav a[aria-current] {
-  color: var(--mint);
-  background: #60e9cc11;
+  color: var(--accent);
+  background: transparent;
 }
 .health {
   font-size: 13px;
-  color: #b6c3ce;
+  color: #c2bfba;
   gap: 10px;
   font-variant-numeric: tabular-nums;
 }
@@ -191,10 +183,10 @@ nav a[aria-current] {
   width: 7px;
   height: 7px;
   box-shadow:
-    0 0 0 4px #53e3bf10,
-    0 0 12px #50ffc0a0;
+    0 0 0 4px #ff784715,
+    0 0 12px transparent;
   border-radius: 50%;
-  background: var(--mint);
+  background: var(--accent);
 }
 .health .off {
   background: #f2bd74;
@@ -216,8 +208,8 @@ main {
   position: absolute;
   inset: 12px;
   z-index: 5;
-  background: #0c2729ed;
-  border: 2px dashed var(--mint);
+  background: #302016ed;
+  border: 2px dashed var(--accent);
   pointer-events: none;
   display: grid;
   place-items: center;
@@ -231,77 +223,13 @@ main {
   display: grid;
   place-items: center;
   overflow: hidden;
-  background:
-    radial-gradient(ellipse 33% 52% at 39% 50%, #12eaaf15, transparent),
-    radial-gradient(ellipse 40% 48% at 66% 50%, #7264ff18, transparent);
 }
 .waves {
   position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  inset: 0;
-  mask-image: linear-gradient(
-    90deg,
-    transparent,
-    #000 13%,
-    #000 87%,
-    transparent
-  );
   z-index: -1;
-}
-.rings,
-.record {
-  position: relative;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  width: clamp(146px, 18.4vh, 190px);
-  aspect-ratio: 1;
-}
-.rings {
-  background: var(--ink);
-  box-shadow:
-    0 0 60px 12px #54ecbf36,
-    0 0 130px 25px #31eab517;
-}
-.rings::before,
-.rings::after,
-.record:before {
-  content: "";
-  position: absolute;
-  inset: -17px;
-  border-radius: 50%;
-  border: 1px solid #80ffdb4f;
-  pointer-events: none;
-  background: #13322e55;
-}
-.rings:after {
-  inset: -38px;
-  background: none;
-  border-color: #7bffe024;
-  box-shadow:
-    0 0 0 21px #71e6da04,
-    0 0 0 22px #6ff5dc0e;
-}
-.record {
-  color: #082923;
-  background: radial-gradient(circle at 37% 15%, #afffe5, #65f1cf 60%, #43cfbd);
-  box-shadow:
-    inset 0 1px 3px #fff,
-    0 0 35px #61ffca57;
-  transition:
-    transform 0.25s,
-    box-shadow 0.25s;
-  z-index: 1;
-}
-.record:before {
-  inset: 5px;
-  background: none;
-  border-color: #ffffff40;
-}
-.record:hover {
-  transform: scale(1.045);
-  box-shadow: 0 0 45px #72ffcd93;
 }
 .record:active {
   transform: scale(0.98);
@@ -348,7 +276,7 @@ main {
 .panel button {
   border: 1px solid #ffffff20;
   border-radius: 12px;
-  background: #151b23;
+  background: #222223;
   min-height: 46px;
   font-weight: 530;
   gap: 10px;
@@ -360,87 +288,34 @@ main {
 .heading button:hover,
 .stepNav button:hover:not(:disabled),
 .confirm button:hover {
-  background: #222b35;
+  background: #303031;
   border-color: #ffffff38;
 }
 .actions .settings {
   padding: 0;
   width: 46px;
-  color: #bdc9d5;
+  color: #cccac7;
 }
 .actions .on {
-  color: var(--mint);
-  border-color: #64d8ba60;
+  color: var(--accent);
+  border-color: #ff784775;
 }
 .primary,
 .stepNav .primary {
-  color: #092621;
-  background: var(--mint);
+  color: #171412;
+  background: var(--accent);
   width: fit-content;
   font-weight: 620;
 }
 .primary:hover,
 .stepNav .primary:hover:not(:disabled) {
-  background: #9effe2;
-  color: #092621;
-}
-.demo {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  width: 100%;
-  gap: 23px;
-  padding: 29px 35px;
-  border: 1px solid #ab9cff2c;
-  border-radius: 20px;
-  background:
-    radial-gradient(ellipse 42% 150% at 92% 110%, #473b7b45, transparent),
-    linear-gradient(100deg, #111720, #151825 70%, #181c30);
-}
-.demo:before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(#c1b8ff42 0.85px, transparent 1.25px) 0 0/13px
-    13px;
-  mask-image: linear-gradient(
-    115deg,
-    #0003,
-    transparent 28%,
-    transparent 53%,
-    #000a 79%,
-    #0002
-  );
-  z-index: -1;
-}
-.demo:hover {
-  border-color: #aa93ff7a;
-}
-.demo p {
-  font-size: 14px;
-  margin-top: 4px;
-}
-.demoImage {
-  color: var(--lav);
-  display: grid;
-  place-items: center;
-}
-.demoImage svg {
-  stroke-width: 1.23;
-  filter: drop-shadow(0 0 13px #9783ff7a);
-}
-.demoLink {
-  margin-left: auto;
-  gap: 6px;
-  color: #cabaff;
-  font-weight: 550;
-  font-size: 14px;
-  white-space: nowrap;
+  background: #ff9b74;
+  color: #171412;
 }
 footer {
   justify-content: center;
   gap: 12px;
-  color: #8592a2;
+  color: #93918c;
   font-size: 12px;
   padding: 38px 0 30px;
 }
@@ -471,7 +346,7 @@ footer span {
 .heading a {
   gap: 6px;
   font-size: 14px;
-  color: var(--mint);
+  color: var(--accent);
 }
 .recent {
   margin: 0 auto 30px;
@@ -510,10 +385,10 @@ footer span {
   font-size: 13px;
 }
 .row .thumb {
-  color: var(--mint);
+  color: var(--accent);
   width: 46px;
   height: 46px;
-  background: #153531;
+  background: #32251e;
   justify-content: center;
   border-radius: 12px;
 }
@@ -522,7 +397,7 @@ footer span {
 }
 .row:nth-child(2n) .thumb {
   color: var(--lav);
-  background: #252138;
+  background: #292726;
 }
 .empty,
 .final,
@@ -535,7 +410,7 @@ footer span {
 }
 .empty svg,
 .final svg {
-  color: var(--mint);
+  color: var(--accent);
   width: 36px;
   height: 36px;
   margin: 6px auto 16px;
@@ -605,7 +480,7 @@ article label {
 }
 dialog input,
 input[type="range"] {
-  accent-color: var(--mint);
+  accent-color: var(--accent);
 }
 dialog input {
   width: 17px;
@@ -622,8 +497,8 @@ dialog input {
   font-size: 13px;
 }
 .segments [aria-pressed="true"] {
-  background: #1c413c;
-  color: var(--mint);
+  background: #39281f;
+  color: var(--accent);
 }
 dialog .primary {
   width: 100%;
@@ -654,7 +529,7 @@ dialog .primary {
   align-items: center;
   gap: 13px;
   font-size: 14px;
-  color: #aebccc;
+  color: #b9b6b1;
   white-space: nowrap;
   border-radius: 10px;
   padding: 16px 13px;
@@ -663,8 +538,8 @@ dialog .primary {
   background: #ffffff08;
 }
 .steps button[aria-current] {
-  background: #15302d;
-  color: var(--mint);
+  background: #33251e;
+  color: var(--accent);
 }
 .steps span {
   font: 12px monospace;
@@ -675,7 +550,7 @@ article {
   padding: 26px;
   border: 1px solid var(--edge);
   border-radius: 20px;
-  background: #0f151e;
+  background: #19191a;
 }
 article p {
   font-size: 14px;
@@ -683,7 +558,7 @@ article p {
   min-height: 46px;
 }
 .chart {
-  background: #080d15;
+  background: #101011;
   border-radius: 10px;
   padding: 12px;
 }
@@ -698,7 +573,7 @@ article p {
   font:
     12px/1.7 ui-monospace,
     monospace;
-  color: #a1adbd;
+  color: #aaa8a5;
 }
 .axis {
   display: flex;
@@ -710,7 +585,7 @@ article p {
   margin: 16px 0 8px;
 }
 .readout {
-  color: var(--mint);
+  color: var(--accent);
   margin: 8px 0;
 }
 .stepNav {
@@ -718,7 +593,7 @@ article p {
   margin-top: 24px;
 }
 .final b {
-  color: var(--mint);
+  color: var(--accent);
 }
 .final p {
   min-height: 0;
@@ -745,22 +620,6 @@ article small {
   .logo {
     font-size: 22px;
     gap: 7px;
-  }
-  .logo span {
-    transform: scale(0.9);
-  }
-  .demo {
-    padding: 22px;
-    gap: 14px;
-  }
-  .demo p {
-    font-size: 13px;
-  }
-  .demoImage svg {
-    width: 48px;
-  }
-  .demo h2 {
-    font-size: 18px;
   }
   .explore {
     display: flex;
@@ -808,35 +667,6 @@ article small {
   }
   .hero h1 {
     font-size: 35px;
-  }
-  .waves {
-    width: 170%;
-    left: -35%;
-  }
-  .rings,
-  .record {
-    width: 133px;
-  }
-  .demo {
-    padding: 18px;
-    display: grid;
-    grid-template-columns: 46px auto;
-    gap: 4px 14px;
-    border-radius: 16px;
-  }
-  .demoImage {
-    grid-row: 1/3;
-  }
-  .demoLink {
-    margin: 6px 0 0;
-    font-size: 13px;
-  }
-  .demo p {
-    font-size: 12px;
-    line-height: 1.5;
-  }
-  .demo h2 {
-    font-size: 17px;
   }
   .heading button {
     padding: 0 10px;

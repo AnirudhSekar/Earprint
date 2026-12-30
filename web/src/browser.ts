@@ -65,8 +65,9 @@ export function features(samples: Float32Array) {
   return { spectrum, peaks, pairs };
 }
 
-export async function decode(blob: Blob, max: number) {
-  if (blob.size > 8 * 1024 * 1024) throw Error("Choose a file up to 8 MiB.");
+export async function decode(blob: Blob, max: number, maxMiB = 8) {
+  if (blob.size > maxMiB * 1024 * 1024)
+    throw Error("Choose a file up to " + maxMiB + " MiB.");
   const ctx = new OfflineAudioContext(1, 1, rate);
   const audio = await ctx.decodeAudioData(await blob.arrayBuffer());
   if (audio.duration < 1 || audio.duration > max + 0.25)

@@ -11,6 +11,7 @@ for (const [id, parts] of manifest.shards.entries())
   index.add(
     id,
     parts.map((a) => Uint8Array.from(read(a.file)).buffer),
+    parts,
   );
 const initial =
   statSync(join(path, "manifest.json")).size +
