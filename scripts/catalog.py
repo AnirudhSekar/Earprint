@@ -35,21 +35,72 @@ def batch(args):
     return list(tags(*args))
 
 
-def pack(values):
-    # Four 26-bit integers occupy 13 bytes: three low bytes each and a shared high byte.
-    words = ((values >> 12) << 11) | (values & 2047)
-    low = words.astype("<u4").view("u1").reshape(-1, 4)[:, :3].tobytes()
-    high = np.zeros((len(words) + 3) // 4, "u1")
-    for i in range(4):
-        bits = (words[i::4] >> 24).astype("u1")
-        high[: len(bits)] |= bits << (2 * i)
-    return low + high.tobytes()
+def pack(index, hashes, counts, first_id):
+    """Sparse directory plus Rice-coded gaps within each sorted posting list."""
+    lengths = counts[hashes]
+    entries = ((hashes << 10) | lengths.astype(np.uint32)).astype("<u4")
+    header = len(entries).to_bytes(4, "little") + entries.tobytes()
+    if not len(entries):
+        return header
+    ends = np.cumsum(lengths)
+    starts = ends - lengths
+    positions = np.repeat(index.offsets[hashes] - starts, lengths) + np.arange(ends[-1])
+    values = index.postings[positions]
+    words = (((values >> 12) + first_id) << 11) | (values & 2047)
+    gaps = np.diff(words, prepend=0)
+    gaps[starts] = words[starts]
+    # The reader derives the remainder width from the same 26-bit universe.
+    widths = np.repeat(26 - np.ceil(np.log2(lengths)).astype(int), lengths)
+    prefix = gaps >> widths
+    markers = np.cumsum(prefix + widths + 1) - widths - 1
+    bits = np.zeros(markers[-1] + widths[-1] + 1, dtype=np.uint8)
+    bits[markers] = 1
+    for i in range(26):
+        active = widths > i
+        bits[markers[active] + 1 + i] = (gaps[active] >> i) & 1
+    return header + np.packbits(bits, bitorder="little").tobytes()
 
 
-def export(index, metadata, out, minimum=12):
-    if len(index.names) > 32768 or len(metadata) != len(index.names):
-        raise ValueError("Invalid track table")
+def export(index, metadata, out, minimum=12, base=None):
+    """Build a fresh release or append a disjoint set of track IDs to a v2 release."""
     out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise ValueError("Use a fresh output directory for each release")
+
+    def asset(data, suffix):
+        digest = hashlib.sha256(data).hexdigest()
+        path = out / (digest[:20] + suffix)
+        path.write_bytes(data)
+        return dict(file=path.name, sha256=digest, bytes=len(data))
+
+    def verified(item):
+        data = (base / item["file"]).read_bytes()
+        if hashlib.sha256(data).hexdigest() != item["sha256"]:
+            raise ValueError("Damaged base catalog")
+        return data
+
+    directory = np.zeros(1 << 21, dtype=np.uint8)
+    shards = [[] for _ in range(64)]
+    previous = []
+    if base:
+        manifest = json.loads((base / "manifest.json").read_text())
+        if manifest["version"] != 2 or len(manifest["shards"]) != 64:
+            raise ValueError("Expected a v2 catalog")
+        previous = json.loads(verified(manifest["tracks"]))
+        directory = np.unpackbits(
+            np.frombuffer(verified(manifest["directory"]), dtype="u1"), bitorder="little"
+        )
+        for i, parts in enumerate(manifest["shards"]):
+            shards[i] = [asset(verified(item), ".bin") for item in parts]
+    combined = previous + metadata
+    if (
+        len(combined) > 32768
+        or len(metadata) != len(index.names)
+        or len(set(t[0] for t in combined)) != len(combined)
+    ):
+        raise ValueError("Expected unique track IDs and at most 32768 tracks")
+    if [Path(name).stem for name in index.names] != [t[0] for t in metadata]:
+        raise ValueError("Metadata order differs from the database")
     counts = np.diff(index.offsets)
     keys = np.arange(len(counts), dtype=np.uint32)
     eligible = (counts > 0) & (counts <= 512)
@@ -67,26 +118,19 @@ def export(index, metadata, out, minimum=12):
     if total.min() < minimum:
         raise ValueError(f"Insufficient evidence for {index.names[total.argmin()]}")
     print(len(total), "tracks, minimum", total.min(), "postings", total.sum(), flush=True)
-    # Multiplicative permutation distributes nearby frequencies across four stages.
-    group = (keys * np.uint32(2654435761)) >> 30
-
-    def asset(data, suffix):
-        digest = hashlib.sha256(data).hexdigest()
-        path = out / (digest[:20] + suffix)
-        path.write_bytes(data)
-        return dict(file=path.name, sha256=digest, bytes=len(data))
-
+    directory[keep] = 1
+    included = keys[keep]
+    group = (included * np.uint32(2654435761)) >> 26
+    for i, parts in enumerate(shards):
+        selected = included[group == i]
+        if len(selected):
+            parts.append(asset(pack(index, selected, counts, len(previous)), ".bin"))
     tracks = asset(
-        json.dumps(metadata, ensure_ascii=False, separators=(",", ":")).encode(), ".json"
+        json.dumps(combined, ensure_ascii=False, separators=(",", ":")).encode(), ".json"
     )
-    shards = []
-    for i in range(4):
-        mask = keep & (group == i)
-        header = np.where(mask[group == i], counts[group == i], 0).astype("<u2").tobytes()
-        data = header + pack(index.postings[np.repeat(mask, counts)])
-        shards.append(asset(data, ".bin"))
-    manifest = dict(version=1, count=len(total), tracks=tracks, shards=shards)
-    size = sum(item["bytes"] for item in [tracks, *shards])
+    routing = asset(np.packbits(directory, bitorder="little").tobytes(), ".mapdata")
+    manifest = dict(version=2, count=len(combined), tracks=tracks, directory=routing, shards=shards)
+    size = sum(p.stat().st_size for p in out.iterdir()) + len(json.dumps(manifest))
     print(size, "bytes")
     if size > 98_000_000:
         raise ValueError("Catalog exceeds upload budget")
@@ -98,12 +142,25 @@ if __name__ == "__main__":
     parser.add_argument("--db", type=Path, default=Path("data/medium.sqlite3"))
     parser.add_argument("--archive", type=Path, default=Path("data/fma_medium.zip"))
     parser.add_argument("--output", type=Path, default=Path("web/dist/catalog"))
+    parser.add_argument(
+        "--base",
+        type=Path,
+        help="Prior v2 directory. Supply only new tracks in --db and --archive.",
+    )
+    parser.add_argument(
+        "--metadata",
+        type=Path,
+        help="Reuse a verified, ordered track table instead of reading ZIP tags",
+    )
     args = parser.parse_args()
     search = load_index(args.db)
+    if args.metadata:
+        export(search, json.loads(args.metadata.read_text()), args.output, base=args.base)
+        raise SystemExit
     chunks = [(args.archive, search.names[i : i + 1000]) for i in range(0, len(search.names), 1000)]
     metadata = []
     with ProcessPoolExecutor(max_workers=6) as pool:
         for rows in pool.map(batch, chunks):
             metadata.extend(rows)
             print("Read", len(metadata), "tags", flush=True)
-    export(search, metadata, args.output)
+    export(search, metadata, args.output, base=args.base)
