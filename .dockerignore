@@ -1,0 +1,15 @@
+**
+!README.md
+!pyproject.toml
+!src/
+!src/earprint/
+!src/earprint/*.py
+!src/earprint/*.html
+!src/earprint/py.typed
+!src/earprint/cli/
+!src/earprint/cli/*.py
+src/earprint/static
+**/__pycache__
+
+!src/earprint/benchmarking/
+!src/earprint/benchmarking/*.py

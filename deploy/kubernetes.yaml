@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: earprint
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: earprint}
+  template:
+    metadata:
+      labels: {app: earprint}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: api
+          image: earprint:preview
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: EARPRINT_WEB_ORIGIN
+              value: https://earprint-gules.vercel.app
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: index, mountPath: /app/data, readOnly: true}
+      volumes:
+        - name: index
+          persistentVolumeClaim:
+            claimName: earprint-index
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: earprint
+spec:
+  type: ClusterIP
+  selector: {app: earprint}
+  ports:
+    - {port: 8000, targetPort: http}
