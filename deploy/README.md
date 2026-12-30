@@ -34,17 +34,55 @@ with that build. The normal build still targets the Python app.
 
 ## How the index works
 
-The exporter omits keys with over 512 occurrences and retains every third key.
-It adds eligible keys from tracks left with fewer than 100 entries. Each posting
-uses 15 track bits and 11 frame bits. Four postings share one byte for their
-upper bits. Each of four files contains little-endian counts followed by the
-low bytes and the shared high bytes. The browser verifies SHA-256 before use.
+The release keeps the same sampled keys as v1. Within each build batch it skips
+keys with over 512 occurrences, keeps every third eligible key by numeric ID and
+retains additional keys from recordings with fewer than 100 sampled entries.
+The exporter encodes each track and frame in 26 bits, sorts postings by key,
+and Rice-codes the gaps within each list. A sparse header carries each key and
+list length. The browser derives the Rice remainder width from the length.
 
-The first query loads a track table and fetches successive files until there
-is a strong lead or all four are loaded. The tab reuses loaded files and the
-browser can cache content-addressed assets. Cold searches can transfer up to
-98 MB. Traffic counts toward the shared [Hobby allowance](https://vercel.com/docs/plans/hobby).
-A new deployment, cache eviction or a different device can require another download.
+Each search uses a 256 KiB presence bitmap and ranks 64 partitions by distinct
+query keys per byte. The browser tries the highest-ranked two first, then
+expands in batches up to 12, with at most six partitions in flight. A lead of
+at least 12 votes and twice the rival score can end the search early. More
+difficult queries can require the entire 74.9 MB catalog. The host sees file
+requests whose order depends on the query. Audio and raw query keys stay local.
+
+IndexedDB stores public assets by SHA-256. The browser verifies downloaded
+and cached bytes, replaces corrupt entries and prunes superseded assets.
+New tabs revalidate the manifest on the first search. If storage is blocked or
+full, recognition still works with in-memory data. Clear site data to reset
+the cache. Traffic counts toward the shared [Hobby allowance](https://vercel.com/docs/plans/hobby).
+
+## Incremental releases
+
+Keep a complete v2 catalog outside web/dist before rebuilding. For additions,
+use a compact database and matching ZIP containing **only new, unique FMA IDs**.
+From the repository root with the Python environment activated, run
+
+```sh
+VITE_CATALOG=1 npm --prefix web run build:hosted
+python scripts/catalog.py --base data/prior-catalog --db data/additions.sqlite3 --archive data/additions.zip --output web/dist/catalog
+npm --prefix web run audit:catalog
+```
+
+The exporter verifies and copies the old partitions unchanged, assigns new
+track numbers after existing IDs and emits additional posting lists, an updated
+directory, track table and manifest. Publish the entire new directory together.
+On reload the browser needs only changed assets for the partitions it queries.
+For corrections, deletions or consolidating many small additions, run a full
+build. Track numbers allow 32,768 entries and the exporter caps the catalog at
+98 MB. Either limit can stop growth. Update the displayed size estimate when
+changing catalog size. Never publish the ZIP, database or test fixtures.
+
+## Browser benchmark
+
+Run `python benchmarks/browser.py` after a catalog build. It uses the local FMA
+archive and the same 400 seeded queries as the Python replay. It counts
+uncompressed asset file sizes requested for independent cold searches,
+excluding HTTP overhead, compression on the wire and app assets. Decoded
+partitions are reused in the harness with a fresh visibility set per query.
+See [Phase 9 results](../docs/phase9.md).
 
 The matcher votes on track and offset for two frame origins. It tries up to fourteen more
 origins if confidence is low. Weak results require at least six votes, separated anchor frames and

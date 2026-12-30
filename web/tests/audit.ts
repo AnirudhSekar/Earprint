@@ -15,16 +15,26 @@ function read(asset: { file: string; sha256: string; bytes: number }) {
   return bytes;
 }
 const catalog = new Catalog(JSON.parse(read(manifest.tracks).toString("utf8")));
-assert.equal(catalog.tracks.length, 24982);
-assert.equal(new Set(catalog.tracks.map((row) => row[0])).size, 24982);
-assert.equal(manifest.shards.length, 4);
-for (const asset of manifest.shards)
-  catalog.add(Uint8Array.from(read(asset)).buffer);
+assert.equal(catalog.tracks.length, manifest.count);
+assert.equal(new Set(catalog.tracks.map((row) => row[0])).size, manifest.count);
+assert.equal(manifest.shards.length, 64);
+const directory = read(manifest.directory);
+for (const [i, parts] of manifest.shards.entries())
+  catalog.add(
+    i,
+    parts.map(
+      (a: Parameters<typeof read>[0]) => Uint8Array.from(read(a)).buffer,
+    ),
+  );
 
 // Invert a bounded sample per ID, then search it against all IDs at offset zero.
 const queries: Pair[][] = catalog.tracks.map(() => []);
 const counts = new Uint32Array(queries.length);
 for (let hash = 0; hash < catalog.counts.length; hash++) {
+  assert.equal(
+    !!catalog.counts[hash],
+    !!(directory[hash >>> 3] & (1 << (hash & 7))),
+  );
   if (!catalog.counts[hash]) continue;
   const pair: Pair = [0, hash >>> 13, hash & 31, (hash >>> 5) & 255];
   catalog.visit(pair, (id, t) => {

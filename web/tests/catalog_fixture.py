@@ -2,6 +2,7 @@
 
 import runpy
 import sqlite3
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -16,8 +17,11 @@ with sqlite3.connect(":memory:") as db:
         audio = np.random.default_rng(4 if seed == 6 else seed).normal(0, 0.15, 64000).astype("f")
         db.execute("INSERT INTO clips_v1 VALUES (?,?)", (name, landmarks(audio).tobytes()))
     export = runpy.run_path("../scripts/catalog.py")["export"]
-    export(
-        Search(db, names),
-        [[n, "Signal " + n, "Test"] for n in names],
-        Path("node_modules/.cache/test-site/catalog"),
-    )
+    with tempfile.TemporaryDirectory() as tmp:
+        export(Search(db, names[:2]), [[n, "Signal " + n, "Test"] for n in names[:2]], Path(tmp))
+        export(
+            Search(db, names[2:]),
+            [[n, "Signal " + n, "Test"] for n in names[2:]],
+            Path("node_modules/.cache/test-site/catalog"),
+            base=Path(tmp),
+        )

@@ -125,6 +125,7 @@ function App() {
           await local.decode(blob, 15),
           token.signal,
           setProgress,
+          setHealth,
         )
       : browserOnly
         ? await local.identify(blob)
@@ -328,7 +329,9 @@ function App() {
             <i className={!browserOnly && health === null ? "off" : ""} />
             {browserOnly
               ? useCatalog
-                ? "FMA Medium"
+                ? health === null
+                  ? "FMA Medium"
+                  : health.toLocaleString("en-US") + " tracks"
                 : "On device"
               : health === null
                 ? "Connecting"
@@ -419,7 +422,7 @@ function App() {
                           duration +
                           " seconds or upload a short audio clip." +
                           (useCatalog
-                            ? " Search 24,982 tracks with up to 98 MB of index data."
+                            ? " Index files are cached on this device when available (up to 75 MB)."
                             : "") +
                           (origin ? " Audio is sent to " + origin + "." : "")}
                   </p>
@@ -659,11 +662,7 @@ function App() {
           <Database size={13} />{" "}
           {browserOnly ? (
             useCatalog ? (
-              <a
-                href="/catalog-credits.txt"
-                target="_blank"
-                rel="noreferrer"
-              >
+              <a href="/catalog-credits.txt" target="_blank" rel="noreferrer">
                 FMA Medium · Defferrard et al.
               </a>
             ) : (

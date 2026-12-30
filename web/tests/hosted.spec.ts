@@ -48,11 +48,19 @@ test("progressive shards recognize a stored track and stay local", async ({
   await input.setInputFiles(noise(5, 8000, 40000));
   await expect(page.locator(".details")).toContainText("Signal 000003");
   await expect(page.locator(".details")).toContainText("1.00 s");
-  expect(requests.filter((x) => x.endsWith(".bin"))).toHaveLength(1);
+  const first = requests.filter((x) => x.endsWith(".bin")).length;
+  expect(first).toBeGreaterThan(0);
+  expect(first).toBeLessThan(10);
+  await page.reload();
+  await input.setInputFiles(noise(5, 8000, 40000));
+  await expect(page.locator(".details")).toContainText("Signal 000003");
+  expect(requests.filter((x) => x.endsWith(".bin"))).toHaveLength(first);
   await page.getByText("Try again").click();
   await input.setInputFiles(noise(43, 0, 40000));
   await expect(page.locator(".details")).toContainText("No match found");
-  expect(requests.filter((x) => x.endsWith(".bin"))).toHaveLength(4);
+  expect(requests.filter((x) => x.endsWith(".bin")).length).toBeGreaterThan(
+    first,
+  );
   expect(requests.every((x) => x.startsWith("GET "))).toBeTruthy();
 });
 
@@ -77,4 +85,43 @@ test("expose both IDs for indistinguishable recordings", async ({ page }) => {
   await page.getByText("2 equally strong matches").click();
   await expect(page.locator(".details")).toContainText("000002");
   await expect(page.locator(".details")).toContainText("000004");
+});
+
+test("catalog works with browser storage disabled", async ({ page }) => {
+  test.skip(!!process.env.PREVIEW_URL);
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "indexedDB", {
+      get() {
+        throw new Error("disabled");
+      },
+    }),
+  );
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .last()
+    .setInputFiles(noise(5, 8000, 40000));
+  await expect(page.locator(".details")).toContainText("Signal 000003");
+});
+
+test("a dropped shard request recovers once", async ({ page }) => {
+  test.skip(!!process.env.PREVIEW_URL);
+  let dropped = "";
+  let retries = 0;
+  await page.route("**/*.bin", (route) => {
+    const url = route.request().url();
+    if (!dropped) {
+      dropped = url;
+      return route.abort("failed");
+    }
+    if (dropped === url) retries++;
+    return route.continue();
+  });
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .last()
+    .setInputFiles(noise(5, 8000, 40000));
+  await expect(page.locator(".details")).toContainText("Signal 000003");
+  expect(retries).toBe(1);
 });
