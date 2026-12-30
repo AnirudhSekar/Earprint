@@ -8,22 +8,23 @@ your own recordings, then return to **Identify** to match against that collectio
 The browser saves filenames, durations, IDs and fingerprints in IndexedDB on this
 device. Clearing site data removes them. Audio stays on the device.
 
-## Choosing a search
+## One recording
 
-- **Recording** identifies the same recording, including clips with room noise.
-  The progress display shows catalog size and index partitions separately.
-  Each of the 64 partitions can contain fingerprints from many tracks.
-- **Melody** in the hosted app compares 6–15 seconds of singing, humming or uploaded audio
-  with the selected collection. This is experimental. Results are suggestions and stay
-  out of the recording history. Add older private files again to calculate pitch changes.
-- **Lyrics** accepts typed words or English dictation on browsers with on-device speech
-  support. Check the transcript, then use the Apple Music link to search externally.
-  Only that link sends your search text to Apple. You can also match lines locally
-  against your own authorized TXT or LRC files. Each file represents one song. Its
-  filename is the result title. Leaving Lyrics clears those files from memory.
+Tap the microphone and sing a distinctive line, hum or play the recording.
+The default capture lasts ten seconds. An upload uses the same search path.
+The hosted research build checks for an exact recording first. If it misses,
+the same clip goes to local English transcription and, for six seconds or more,
+experimental melody search. Edit the words inline to update suggestions.
 
-Search coverage depends on the source. Earprint has no bundled commercial lyric database.
-The public melody index covers the same FMA excerpts as Recording.
+Word matching uses unordered statistics from 237,662 historical song records.
+This covers a different collection from the 24,982 FMA audio excerpts. Multiple
+editions can refer to one song. Missing titles, common phrases and mistakes in
+transcription can produce incorrect suggestions. Suggestions stay out of exact
+recording history. Personal TXT and LRC sheets can also be searched locally.
+
+Model downloads may take a while on first use. No audio or lyrics are sent to
+a matching service. Opening the optional Apple Music link shares the query text.
+See [research credits](web/public/words.txt) and [build instructions](deploy/README.md).
 
 ## Command line
 

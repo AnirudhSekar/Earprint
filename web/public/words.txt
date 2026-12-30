@@ -1,0 +1,12 @@
+Earprint · Noncommercial music information retrieval research demo
+
+The experimental word matcher uses unordered statistical features from the
+musiXmatch dataset, part of the Million Song Dataset (Bertin-Mahieux et al.,
+2011). For noncommercial research only. No song lyrics or audio are served
+by this index. Coverage is historical and matches can be incorrect.
+http://millionsongdataset.com/musixmatch/
+
+English transcription runs locally using Xenova/whisper-tiny.en with
+Transformers.js. The browser downloads model files from Hugging Face and
+the inference runtime from jsDelivr. Search words and audio stay on device.
+Only choosing an external search link shares that search with the provider.
