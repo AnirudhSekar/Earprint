@@ -21,7 +21,18 @@ import {
 } from "lucide-react";
 import { Waves } from "./waves";
 import { Explorer } from "./explorer";
-import { api, nameOf, subtitle, type Session, type Result } from "./types";
+import * as catalog from "./catalog";
+import * as local from "./browser";
+import {
+  browserOnly,
+  hosted,
+  origin,
+  api,
+  nameOf,
+  subtitle,
+  type Session,
+  type Result,
+} from "./types";
 import "./style.css";
 
 const nav = [
@@ -66,8 +77,16 @@ function App() {
   const file = useRef<HTMLInputElement>(null);
   const settings = useRef<HTMLDialogElement>(null);
   const job = useRef<AbortController | null>(null);
+  const [reference, setReference] = useState("");
+  const refPicker = useRef<HTMLInputElement>(null);
+  const hasCatalog = browserOnly && import.meta.env.VITE_CATALOG === "1";
+  const [custom, setCustom] = useState(false);
+  const [progress, setProgress] = useState("");
+  const useCatalog = hasCatalog && !custom;
+  const needsReference = browserOnly && !reference && !useCatalog;
   const busy = phase !== "idle";
   const refresh = () =>
+    !hosted &&
     api<Result[]>("/history")
       .then(setHistory)
       .catch(() => setError("Could not load history."));
@@ -76,7 +95,7 @@ function App() {
       api<{ tracks: number }>("/health")
         .then((r) => setHealth(r.tracks))
         .catch(() => setHealth(null));
-    check();
+    if (!browserOnly) check();
     refresh();
     const onRoute = () => {
       job.current?.abort();
@@ -88,7 +107,7 @@ function App() {
       window.scrollTo(0, 0);
     };
     window.addEventListener("hashchange", onRoute);
-    const timer = setInterval(check, 30000);
+    const timer = browserOnly ? undefined : setInterval(check, 30000);
     return () => {
       clearInterval(timer);
       window.removeEventListener("hashchange", onRoute);
@@ -100,10 +119,25 @@ function App() {
     setPhase("searching");
     const form = new FormData();
     form.append("file", blob, blob instanceof File ? blob.name : "recording");
-    const r = await api<Session>(
-      "/recognize?explain=true&adaptive=" + adaptive,
-      { method: "POST", body: form, signal: token.signal },
-    );
+    setProgress("");
+    const r = useCatalog
+      ? await catalog.recognize(
+          await local.decode(blob, 15),
+          token.signal,
+          setProgress,
+        )
+      : browserOnly
+        ? await local.identify(blob)
+        : await api<Session>("/recognize?explain=true&adaptive=" + adaptive, {
+            method: "POST",
+            body: form,
+            signal: token.signal,
+          });
+    if (token.signal.aborted) return;
+    if (hosted) {
+      const { analysis, ...summary } = r;
+      setHistory((rows) => [summary, ...rows].slice(0, 50));
+    }
     setSession(r);
     setSelected(r);
     setUseExample(false);
@@ -111,6 +145,10 @@ function App() {
   }
   async function start(input?: File) {
     if (job.current) return;
+    if (needsReference) {
+      refPicker.current?.click();
+      return;
+    }
     const token = new AbortController();
     job.current = token;
     setError("");
@@ -203,7 +241,7 @@ function App() {
     setLoadingDemo(true);
     setError("");
     try {
-      setExample(await api<Session>("/demo"));
+      setExample(hosted ? local.demo() : await api<Session>("/demo"));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -241,6 +279,14 @@ function App() {
     <div className="details">
       <span>{nameOf(selected)}</span>
       <small>{subtitle(selected)}</small>
+      {selected.ties && (
+        <details>
+          <summary>{selected.ties.length} equally strong matches</summary>
+          {selected.ties.map((item) => (
+            <p key={item}>{item}</p>
+          ))}
+        </details>
+      )}
       <div className="stats">
         {[
           ["Duration", selected.duration_seconds.toFixed(1) + " s"],
@@ -279,10 +325,14 @@ function App() {
             ))}
           </nav>
           <div className="health">
-            <i className={health === null ? "off" : ""} />
-            {health === null
-              ? "Connecting"
-              : health.toLocaleString("en-US") + " tracks"}
+            <i className={!browserOnly && health === null ? "off" : ""} />
+            {browserOnly
+              ? useCatalog
+                ? "FMA Medium"
+                : "On device"
+              : health === null
+                ? "Connecting"
+                : health.toLocaleString("en-US") + " tracks"}
           </div>
         </div>
       </header>
@@ -292,7 +342,7 @@ function App() {
             className={"hero " + phase}
             onDragOver={(e) => {
               e.preventDefault();
-              setDrag(true);
+              if (!needsReference) setDrag(true);
             }}
             onDragLeave={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node))
@@ -301,7 +351,8 @@ function App() {
             onDrop={(e) => {
               e.preventDefault();
               setDrag(false);
-              if (e.dataTransfer.files[0]) void start(e.dataTransfer.files[0]);
+              if (!needsReference && e.dataTransfer.files[0])
+                void start(e.dataTransfer.files[0]);
             }}
           >
             {drag && <div className="drop">Drop a short audio file here</div>}
@@ -310,10 +361,18 @@ function App() {
               <div className="rings">
                 <button
                   className="record"
-                  aria-label={busy ? "Cancel recognition" : "Start listening"}
+                  aria-label={
+                    needsReference
+                      ? "Add reference"
+                      : busy
+                        ? "Cancel recognition"
+                        : "Start listening"
+                  }
                   onClick={() => (busy ? job.current?.abort() : void start())}
                 >
-                  {phase === "searching" ? (
+                  {needsReference ? (
+                    <Upload />
+                  ) : phase === "searching" ? (
                     <LoaderCircle className="spin" />
                   ) : busy ? (
                     <Square fill="currentColor" />
@@ -346,32 +405,105 @@ function App() {
                       : phase === "waiting"
                         ? "Allow microphone access"
                         : phase === "searching"
-                          ? "Finding fingerprints…"
-                          : "Tap to identify"}
+                          ? progress || "Finding fingerprints…"
+                          : needsReference
+                            ? "Add a reference clip"
+                            : "Tap to identify"}
                   </h1>
                   <p>
-                    {busy
-                      ? "Tap the center button to cancel."
-                      : "Listen for " +
-                        duration +
-                        " seconds or upload a short audio clip."}
+                    {needsReference
+                      ? "Choose 1–40 seconds of audio, then match an excerpt. Your files stay in this tab."
+                      : busy
+                        ? "Tap the center button to cancel."
+                        : "Listen for " +
+                          duration +
+                          " seconds or upload a short audio clip." +
+                          (useCatalog
+                            ? " Search 24,982 tracks with up to 98 MB of index data."
+                            : "") +
+                          (origin ? " Audio is sent to " + origin + "." : "")}
                   </p>
                 </div>
                 <div className="actions">
-                  <button disabled={busy} onClick={() => file.current?.click()}>
-                    <Upload size={17} />
-                    Upload audio
-                  </button>
-                  <button
-                    className={"settings " + (adaptive ? "on" : "")}
-                    aria-label="Recognition settings"
-                    title="Recognition settings"
-                    disabled={busy}
-                    onClick={() => settings.current?.showModal()}
-                  >
-                    <SlidersHorizontal size={18} />
-                  </button>
+                  {needsReference ? (
+                    <button
+                      className="primary"
+                      onClick={() => refPicker.current?.click()}
+                    >
+                      Choose audio
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        disabled={busy}
+                        onClick={() => file.current?.click()}
+                      >
+                        <Upload size={17} />
+                        Upload audio
+                      </button>
+                      <button
+                        className={"settings " + (adaptive ? "on" : "")}
+                        aria-label="Recognition settings"
+                        title="Recognition settings"
+                        disabled={busy}
+                        onClick={() => settings.current?.showModal()}
+                      >
+                        <SlidersHorizontal size={18} />
+                      </button>
+                    </>
+                  )}
                 </div>
+              </>
+            )}
+            {browserOnly && (
+              <>
+                <input
+                  hidden
+                  type="file"
+                  ref={refPicker}
+                  accept="audio/*"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    setError("");
+                    try {
+                      await local.addReference(f);
+                      setReference(f.name);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}
+                />
+                {hasCatalog && !busy && !selected && !reference && (
+                  <div className="actions">
+                    <button
+                      onClick={() => {
+                        setCustom(!custom);
+                        setError("");
+                      }}
+                    >
+                      {custom ? "Search FMA Medium" : "Use my own reference"}
+                    </button>
+                  </div>
+                )}
+                {reference && !busy && (
+                  <div className="actions">
+                    <small style={{ overflowWrap: "anywhere" }}>
+                      {reference}
+                    </small>
+                    <button
+                      onClick={() => {
+                        local.clearReference();
+                        setReference("");
+                        setCustom(false);
+                        setSelected(null);
+                      }}
+                    >
+                      Remove reference
+                    </button>
+                  </div>
+                )}
               </>
             )}
             <input
@@ -452,7 +584,8 @@ function App() {
               )}
             </div>
             <p>
-              Up to 50 recent searches on this local server. Audio is never
+              Up to 50 recent searches{" "}
+              {hosted ? "in this tab" : "on this local server"}. Audio is never
               saved.
             </p>
             {confirm && (
@@ -462,7 +595,7 @@ function App() {
                 <button
                   onClick={async () => {
                     try {
-                      await api("/history", { method: "DELETE" });
+                      if (!hosted) await api("/history", { method: "DELETE" });
                       setHistory([]);
                       setSession(null);
                       setSelected(null);
@@ -523,9 +656,29 @@ function App() {
       </main>
       <footer>
         <span>
-          <Database size={13} /> Local catalog
+          <Database size={13} />{" "}
+          {browserOnly ? (
+            useCatalog ? (
+              <a
+                href="/catalog-credits.txt"
+                target="_blank"
+                rel="noreferrer"
+              >
+                FMA Medium · Defferrard et al.
+              </a>
+            ) : (
+              "Browser preview"
+            )
+          ) : origin ? (
+            "Remote catalog"
+          ) : (
+            "Local catalog"
+          )}
         </span>
-        <span>•</span>Audio stays on this device
+        <span>•</span>
+        {origin
+          ? "Audio sent to recognition server"
+          : "Audio stays on this device"}
       </footer>
       <dialog ref={settings}>
         <div className="heading">
@@ -546,18 +699,22 @@ function App() {
             </button>
           ))}
         </div>
-        <label>
-          <input
-            type="checkbox"
-            checked={adaptive}
-            onChange={(e) => setAdaptive(e.target.checked)}
-          />
-          Acoustic compensation
-        </label>
-        <p>
-          Try extra matches for noise, pitch and speed changes. This can take
-          longer and produce more false matches.
-        </p>
+        {!browserOnly && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={adaptive}
+                onChange={(e) => setAdaptive(e.target.checked)}
+              />
+              Acoustic compensation
+            </label>
+            <p>
+              Try extra matches for noise, pitch and speed changes. This can
+              take longer and produce more false matches.
+            </p>
+          </>
+        )}
         <small>Uploads · 1–15 seconds · 8 MiB maximum</small>
         <button className="primary" onClick={() => settings.current?.close()}>
           Done <Check size={16} />

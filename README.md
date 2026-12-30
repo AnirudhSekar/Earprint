@@ -1,5 +1,7 @@
 # Earprint
 
+[Try the browser preview](https://earprint-gules.vercel.app) · [Hosting and optional backend](deploy/README.md)
+
 Index WAV, MP3, FLAC and M4A recordings and identify a clip from your local library.
 Python 3.10+ and FFmpeg on PATH (macOS `brew install ffmpeg`) are required.
 

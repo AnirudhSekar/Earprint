@@ -1,3 +1,14 @@
+export const origin = (import.meta.env.VITE_API_ORIGIN || "").replace(
+  /\/$/,
+  "",
+);
+if (
+  origin &&
+  (!origin.startsWith("https://") || new URL(origin).origin !== origin)
+)
+  throw Error("Expected HTTPS API origin");
+export const browserOnly = import.meta.env.MODE === "hosted" && !origin;
+export const hosted = browserOnly || !!origin;
 export type Result = {
   status: "match" | "no_match" | "silent";
   track: string | null;
@@ -7,6 +18,7 @@ export type Result = {
   match_ms: number;
   confidence: number;
   votes: number;
+  ties?: string[];
   duration_seconds: number;
 };
 export type Analysis = {
@@ -35,15 +47,17 @@ export function subtitle(r: Result) {
   return r.status === "silent"
     ? "Check your input and try again."
     : r.status === "no_match"
-      ? "Try a clearer clip or enable acoustic compensation."
+      ? browserOnly
+        ? "Try a clearer or longer excerpt."
+        : "Try a clearer clip or enable acoustic compensation."
       : r.artist || "Local catalog";
 }
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(path, options);
+  const res = await fetch(origin + path, options);
   if (!res.ok)
     throw Error(
       (await res.json().catch(() => ({}))).detail ||
-        "Could not reach Earprint. Check the local service.",
+        "Could not reach Earprint. Check the recognition service.",
     );
   return res.status === 204 ? (undefined as T) : await res.json();
 }

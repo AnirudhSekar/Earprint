@@ -42,6 +42,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         )
         conn.commit()
         conn.close()
+        self.db = db
         app = create_app(db, None, workers=2)
         loader = patch("earprint.service.load_index", wraps=load_index)
         self.load = loader.start()
@@ -71,6 +72,25 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         history = (await self.client.get("/history")).json()
         self.assertEqual(len(history), 3)
         self.assertTrue(all(set(row) == set(plain) for row in history))
+
+    async def test_container_origin_and_private_history(self):
+        origin = "https://earprint-gules.vercel.app"
+        app = create_app(self.db, None, web_origin=origin)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            r = await client.post(
+                "/recognize?explain=true", headers={"Origin": origin}, files=self.file
+            )
+            self.assertEqual(r.headers["access-control-allow-origin"], origin)
+            self.assertEqual(r.json()["track"], "sample.mp3")
+            for path in ("/history", "/metrics", "/record", "/demo", "/docs"):
+                self.assertEqual((await client.get(path)).status_code, 404)
+            r = await client.get("/health", headers={"Origin": "https://elsewhere.example"})
+            self.assertNotIn("access-control-allow-origin", r.headers)
 
     async def test_record_and_openapi(self):
         page = await self.client.get("/record")

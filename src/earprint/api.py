@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import zipfile
 from collections import Counter, deque
@@ -14,6 +15,7 @@ from time import perf_counter
 import anyio
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -94,7 +96,11 @@ async def upload(request: Request) -> bytes:
 
 
 def create_app(
-    db: Path = DEFAULT_DB, archive: Path | None = DEFAULT_ARCHIVE, workers: int = 4
+    db: Path = DEFAULT_DB,
+    archive: Path | None = DEFAULT_ARCHIVE,
+    workers: int = 4,
+    *,
+    web_origin: str | None = None,
 ) -> FastAPI:
     if workers < 1:
         raise ValueError("Concurrency must be positive")
@@ -116,6 +122,13 @@ def create_app(
             del engine
 
     app = FastAPI(title="Earprint", version="1.0", lifespan=lifespan)
+
+    if web_origin is not None:
+        if not web_origin.startswith("https://") or "/" in web_origin[8:] or "*" in web_origin:
+            raise ValueError("Expected one HTTPS frontend origin")
+        app.add_middleware(
+            CORSMiddleware, allow_origins=[web_origin], allow_methods=["GET", "POST"]
+        )
 
     @app.get("/record", response_class=HTMLResponse)
     async def recorder() -> str:
@@ -181,7 +194,8 @@ def create_app(
             total_ms += (perf_counter() - start) * 1000
             completed += 1
             outcomes[result.status] += 1
-            history.appendleft(Result(**result.model_dump(exclude={"analysis"})))
+            if web_origin is None:
+                history.appendleft(Result(**result.model_dump(exclude={"analysis"})))
             return result
         except HTTPException:
             outcomes["invalid"] += 1
@@ -201,7 +215,19 @@ def create_app(
     web = Path(__file__).with_name("static")
     if (web / "index.html").is_file():
         app.mount("/", StaticFiles(directory=web, html=True), name="web")
+    if web_origin is not None:
+        # The container exposes only the two operations the hosted app uses.
+        app.router.routes[:] = [
+            route
+            for route in app.router.routes
+            if getattr(route, "path", None) in {"/health", "/recognize"}
+        ]
     return app
+
+
+def container_app() -> FastAPI:
+    """Fail closed when an operator forgets to set the frontend origin."""
+    return create_app(archive=None, workers=1, web_origin=os.environ["EARPRINT_WEB_ORIGIN"])
 
 
 def main() -> None:
