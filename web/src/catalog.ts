@@ -5,15 +5,17 @@ export type Manifest = {
   count: number;
   tracks: Asset;
   directory: Asset;
-  shards: Asset[][];
+  shards: (Asset & { first?: number })[][];
 };
-type Track = [string, string, string];
+export type Track = [string, string, string, string?];
 const group = (hash: number) => Math.imul(hash, 2654435761) >>> 26;
 const size = 1 << 21;
 
 // A sparse header records hash and list length. Gaps use a unary quotient
 // followed by a fixed-width remainder, least significant bit first.
-function unpack(buffer: ArrayBuffer, id: number, limit: number) {
+function unpack(buffer: ArrayBuffer, id: number, limit: number, first: number) {
+  if (!Number.isInteger(first) || first < 0 || first >= limit)
+    throw Error("Invalid track range");
   const view = new DataView(buffer);
   const n = view.getUint32(0, true);
   const offset = 4 + 4 * n;
@@ -60,8 +62,9 @@ function unpack(buffer: ArrayBuffer, id: number, limit: number) {
           (bit + width > 32 ? data[(pos >>> 3) + 4] << (32 - bit) : 0)) &
         mask;
       word += quotient * (1 << width) + low;
-      if (word >= limit * 2048) throw Error("Unknown track");
-      values[next++] = word;
+      if (word >= Math.min(limit - first, 32768) * 2048)
+        throw Error("Unknown track");
+      values[next++] = word + first * 2048;
       pos += width;
     }
   }
@@ -76,11 +79,15 @@ export class Catalog {
   shards = new Map<number, Uint32Array>();
   tracks: Track[];
   constructor(tracks: Track[]) {
+    if (!tracks.length || tracks.length > 524288)
+      throw Error("Invalid track count");
     this.tracks = tracks;
   }
-  add(id: number, buffers: ArrayBuffer[]) {
+  add(id: number, buffers: ArrayBuffer[], partsInfo: { first?: number }[]) {
     if (this.shards.has(id)) return;
-    const parts = buffers.map((data) => unpack(data, id, this.tracks.length));
+    const parts = buffers.map((data, i) =>
+      unpack(data, id, this.tracks.length, partsInfo[i].first ?? 0),
+    );
     // Publish only after the entire partition, including updates, verified.
     let total = 0;
     for (const { keys, lengths } of parts) {
@@ -252,6 +259,7 @@ export class Catalog {
       attempts.length + 1,
       accepted,
     );
+    if (output.track) output.recordingId = this.tracks[id][3];
     if (output.track && top.tied.size) {
       output.ties = [id, ...top.tied].map((i) => {
         const [number, name, performer] = this.tracks[i];
@@ -286,21 +294,15 @@ function plan(pairs: Pair[], route: Route, loaded: Map<number, Uint32Array>) {
 
 let active:
   { index: Catalog; manifest: Manifest; directory: Uint8Array } | undefined;
-export async function recognize(
-  samples: Float32Array,
-  signal: AbortSignal,
-  progress: (label: string) => void,
-  onCount: (count: number) => void,
-) {
+async function loadCatalog(signal: AbortSignal) {
   if (!active) {
-    progress("Loading catalog…");
     const response = await fetch("/catalog/manifest.json", {
       signal,
       cache: "no-cache",
     });
     if (!response.ok) throw Error("Catalog unavailable. Try a reference clip.");
     const manifest: Manifest = await response.json();
-    if (manifest.version !== 2 || manifest.shards.length !== 64)
+    if (![2, 3].includes(manifest.version) || manifest.shards.length !== 64)
       throw Error("Reload to update the catalog.");
     const [names, bits] = await Promise.all([
       download(manifest.tracks, signal),
@@ -320,7 +322,20 @@ export async function recognize(
       directory: new Uint8Array(bits),
     };
   }
-  const { index, manifest, directory } = active;
+  return active;
+}
+export async function browse(signal: AbortSignal) {
+  return (await loadCatalog(signal)).index.tracks;
+}
+
+export async function recognize(
+  samples: Float32Array,
+  signal: AbortSignal,
+  progress: (label: string) => void,
+  onCount: (count: number) => void,
+) {
+  if (!active) progress("Loading catalog…");
+  const { index, manifest, directory } = await loadCatalog(signal);
   onCount(manifest.count);
   return index.recognize(samples, {
     manifest,
@@ -335,7 +350,7 @@ export async function recognize(
             for (const asset of manifest.shards[id])
               data.push(await download(asset, signal));
             signal.throwIfAborted();
-            index.add(id, data);
+            index.add(id, data, manifest.shards[id]);
           }),
         );
       }

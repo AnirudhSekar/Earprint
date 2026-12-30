@@ -25,6 +25,7 @@ for (const [i, parts] of manifest.shards.entries())
     parts.map(
       (a: Parameters<typeof read>[0]) => Uint8Array.from(read(a)).buffer,
     ),
+    parts,
   );
 
 // Invert a bounded sample per ID, then search it against all IDs at offset zero.

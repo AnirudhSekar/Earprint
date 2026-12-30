@@ -1,6 +1,14 @@
 # Earprint
 
-[Try the browser preview](https://earprint-gules.vercel.app) · [Hosting and optional backend](deploy/README.md)
+[Open Earprint](https://earprint-gules.vercel.app) · [Hosting and optional backend](deploy/README.md)
+
+In the hosted app, open **Library** to search 24,982 FMA excerpts by title, artist or ID.
+Public results link to MusicBrainz. Choose **My library → Add files** to fingerprint
+your own recordings, then return to **Identify** to match against that collection.
+The browser saves filenames, durations, IDs and fingerprints in IndexedDB on this
+device. Clearing site data removes them. Audio stays on the device.
+
+## Command line
 
 Index WAV, MP3, FLAC and M4A recordings and identify a clip from your local library.
 Python 3.10+ and FFmpeg on PATH (macOS `brew install ffmpeg`) are required.

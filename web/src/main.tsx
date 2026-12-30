@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AudioLines,
+  Disc3,
+  HardDrive,
   History,
   Mic,
   Upload,
@@ -9,9 +11,7 @@ import {
   SlidersHorizontal,
   X,
   Trash2,
-  FingerprintPattern,
   Check,
-  ScanLine,
   ArrowRight,
   LoaderCircle,
   Square,
@@ -33,23 +33,24 @@ import {
   type Session,
   type Result,
 } from "./types";
+import { Library, Cover, musicBrainz } from "./library";
+import * as personal from "./personal";
 import "./style.css";
+import "./theme.css";
 
 const nav = [
-  ["identify", "Identify", AudioLines],
-  ["explore", "Explore", ScanLine],
-  ["history", "History", History],
+  ["identify", "Identify"],
+  ["library", "Library"],
+  ["explore", "Explore"],
+  ["history", "History"],
 ] as const;
+const pages = nav.filter(([key]) => key !== "library" || browserOnly);
 const route = () =>
-  nav.find((n) => n[0] === location.hash.slice(1))?.[0] || "identify";
+  pages.find((n) => n[0] === location.hash.slice(1))?.[0] || "identify";
 function Logo() {
   return (
     <a className="logo" href="#identify">
-      <span>
-        {[13, 24, 34, 21, 28, 15].map((h, i) => (
-          <i style={{ height: h }} key={i} />
-        ))}
-      </span>
+      <img alt="" width="34" height="34" src="/icon.svg" />
       Earprint
     </a>
   );
@@ -82,8 +83,10 @@ function App() {
   const hasCatalog = browserOnly && import.meta.env.VITE_CATALOG === "1";
   const [custom, setCustom] = useState(false);
   const [progress, setProgress] = useState("");
-  const useCatalog = hasCatalog && !custom;
-  const needsReference = browserOnly && !reference && !useCatalog;
+  const [privateMode, setPrivateMode] = useState(false);
+  const useCatalog = hasCatalog && !custom && !privateMode;
+  const needsReference =
+    browserOnly && !reference && !useCatalog && !privateMode;
   const busy = phase !== "idle";
   const refresh = () =>
     !hosted &&
@@ -120,20 +123,22 @@ function App() {
     const form = new FormData();
     form.append("file", blob, blob instanceof File ? blob.name : "recording");
     setProgress("");
-    const r = useCatalog
-      ? await catalog.recognize(
-          await local.decode(blob, 15),
-          token.signal,
-          setProgress,
-          setHealth,
-        )
-      : browserOnly
-        ? await local.identify(blob)
-        : await api<Session>("/recognize?explain=true&adaptive=" + adaptive, {
-            method: "POST",
-            body: form,
-            signal: token.signal,
-          });
+    const r = privateMode
+      ? await personal.identify(blob, token.signal, setProgress)
+      : useCatalog
+        ? await catalog.recognize(
+            await local.decode(blob, 15),
+            token.signal,
+            setProgress,
+            setHealth,
+          )
+        : browserOnly
+          ? await local.identify(blob)
+          : await api<Session>("/recognize?explain=true&adaptive=" + adaptive, {
+              method: "POST",
+              body: form,
+              signal: token.signal,
+            });
     if (token.signal.aborted) return;
     if (hosted) {
       const { analysis, ...summary } = r;
@@ -229,7 +234,9 @@ function App() {
       if (!token.signal.aborted)
         setError(
           e instanceof DOMException
-            ? "Microphone unavailable. Check your browser permissions or upload a clip."
+            ? input
+              ? "This file could not be decoded. Try WAV or MP3."
+              : "Microphone unavailable. Check your browser permissions or upload a clip."
             : String((e as Error).message),
         );
     } finally {
@@ -278,8 +285,23 @@ function App() {
     ));
   const info = selected && (
     <div className="details">
+      {selected.track && <Cover code={selected.track} />}
       <span>{nameOf(selected)}</span>
       <small>{subtitle(selected)}</small>
+      {selected.track?.startsWith("fma_") && selected.title && (
+        <a
+          className="metadataLink"
+          href={musicBrainz(
+            selected.title,
+            selected.artist || "",
+            selected.recordingId,
+          )}
+          target="_blank"
+          rel="noreferrer"
+        >
+          MusicBrainz <ArrowUpRight size={14} />
+        </a>
+      )}
       {selected.ties && (
         <details>
           <summary>{selected.ties.length} equally strong matches</summary>
@@ -314,32 +336,69 @@ function App() {
         <div className="bar">
           <Logo />
           <nav>
-            {nav.map(([key, label, Icon]) => (
+            {pages.map(([key, label]) => (
               <a
                 href={"#" + key}
                 aria-current={page === key ? "page" : undefined}
                 key={key}
               >
-                <Icon size={17} />
                 {label}
               </a>
             ))}
           </nav>
-          <div className="health">
-            <i className={!browserOnly && health === null ? "off" : ""} />
-            {browserOnly
-              ? useCatalog
-                ? health === null
+          {browserOnly ? (
+            <a
+              href="#library"
+              className="source"
+              aria-label="Choose recognition library"
+            >
+              {privateMode ? <HardDrive size={16} /> : <Disc3 size={17} />}
+              {privateMode
+                ? "My library"
+                : useCatalog
                   ? "FMA Medium"
-                  : health.toLocaleString("en-US") + " tracks"
-                : "On device"
-              : health === null
+                  : "On device"}
+              <ChevronRight size={14} />
+            </a>
+          ) : (
+            <div className="health">
+              <i className={health === null ? "off" : ""} />
+              {health === null
                 ? "Connecting"
                 : health.toLocaleString("en-US") + " tracks"}
-          </div>
+            </div>
+          )}
         </div>
       </header>
       <main>
+        {browserOnly && page === "library" && (
+          <Library
+            catalog={hasCatalog}
+            personal={privateMode}
+            start={(mine) => {
+              local.clearReference();
+              setReference("");
+              setCustom(false);
+              setPrivateMode(mine);
+              location.hash = "identify";
+            }}
+            onRemove={(id) => {
+              const track = "private/" + id;
+              setHistory((old) =>
+                old.filter(
+                  (x) =>
+                    x.track !== track &&
+                    !(x.track?.startsWith("private/") && x.ties),
+                ),
+              );
+              if (
+                session?.track === track ||
+                (session?.track?.startsWith("private/") && session.ties)
+              )
+                setSession(null);
+            }}
+          />
+        )}
         {page === "identify" && (
           <section
             className={"hero " + phase}
@@ -362,6 +421,14 @@ function App() {
             <div className="scene">
               <Waves meter={meter} busy={busy} />
               <div className="rings">
+                <div className="scale" aria-hidden="true">
+                  {Array.from({ length: 96 }, (_, i) => (
+                    <i
+                      key={i}
+                      style={{ transform: "rotate(" + i * 3.75 + "deg)" }}
+                    />
+                  ))}
+                </div>
                 <button
                   className="record"
                   aria-label={
@@ -380,7 +447,7 @@ function App() {
                   ) : busy ? (
                     <Square fill="currentColor" />
                   ) : (
-                    <Mic strokeWidth={2} />
+                    <Mic strokeWidth={1.7} />
                   )}
                 </button>
               </div>
@@ -421,9 +488,6 @@ function App() {
                         : "Listen for " +
                           duration +
                           " seconds or upload a short audio clip." +
-                          (useCatalog
-                            ? " Index files are cached on this device when available (up to 75 MB)."
-                            : "") +
                           (origin ? " Audio is sent to " + origin + "." : "")}
                   </p>
                 </div>
@@ -478,18 +542,33 @@ function App() {
                     }
                   }}
                 />
-                {hasCatalog && !busy && !selected && !reference && (
-                  <div className="actions">
-                    <button
-                      onClick={() => {
-                        setCustom(!custom);
-                        setError("");
-                      }}
-                    >
-                      {custom ? "Search FMA Medium" : "Use my own reference"}
-                    </button>
+                {privateMode && !busy && !selected && (
+                  <div className="alt">
+                    {hasCatalog ? (
+                      <button onClick={() => setPrivateMode(false)}>
+                        Search FMA Medium
+                      </button>
+                    ) : (
+                      <a href="#library">Manage files</a>
+                    )}
                   </div>
                 )}
+                {hasCatalog &&
+                  !privateMode &&
+                  !busy &&
+                  !selected &&
+                  !reference && (
+                    <div className="alt">
+                      <button
+                        onClick={() => {
+                          setCustom(!custom);
+                          setError("");
+                        }}
+                      >
+                        {custom ? "Search FMA Medium" : "Use my own reference"}
+                      </button>
+                    </div>
+                  )}
                 {reference && !busy && (
                   <div className="actions">
                     <small style={{ overflowWrap: "anywhere" }}>
@@ -557,22 +636,59 @@ function App() {
                 ))}
               </div>
             )}
-            <a
-              className="demo"
-              href="#explore"
-              onClick={() => setUseExample(true)}
-            >
-              <div className="demoImage">
-                <FingerprintPattern size={60} />
-              </div>
-              <div>
-                <h2>Explore the algorithm</h2>
-                <p>See how sound becomes a fingerprint, step by step.</p>
-              </div>
-              <span className="demoLink">
-                Try demo <ArrowUpRight size={17} />
-              </span>
-            </a>
+            <div className={browserOnly ? "shortcuts" : "shortcuts solo"}>
+              {browserOnly && (
+                <a className="demo libraryCard" href="#library">
+                  <span className="discArt" aria-hidden="true" />
+                  <div>
+                    <h2>Browse library</h2>
+                    <p>
+                      {hasCatalog
+                        ? "Find a track or index your own files."
+                        : "Add your own recordings."}
+                    </p>
+                  </div>
+                  <span className="demoLink">
+                    <ArrowUpRight size={19} />
+                  </span>
+                </a>
+              )}
+              <a
+                className="demo"
+                href="#explore"
+                onClick={() => setUseExample(true)}
+              >
+                <div className="demoImage">
+                  <svg
+                    aria-hidden="true"
+                    width="56"
+                    height="56"
+                    viewBox="0 0 56 56"
+                  >
+                    {Array.from({ length: 14 }, (_, i) => (
+                      <ellipse
+                        key={i}
+                        cx="28"
+                        cy="28"
+                        rx="10"
+                        ry="25"
+                        stroke="currentColor"
+                        strokeWidth=".9"
+                        fill="none"
+                        transform={"rotate(" + (i * 9 - 60) + " 28 28)"}
+                      />
+                    ))}
+                  </svg>
+                </div>
+                <div>
+                  <h2>How matching works</h2>
+                  <p>Follow a clip from waveform to match.</p>
+                </div>
+                <span className="demoLink">
+                  Try demo <ArrowUpRight size={17} />
+                </span>
+              </a>
+            </div>
           </div>
         )}
         {page === "history" && (
@@ -665,6 +781,8 @@ function App() {
               <a href="/catalog-credits.txt" target="_blank" rel="noreferrer">
                 FMA Medium · Defferrard et al.
               </a>
+            ) : privateMode ? (
+              "My library"
             ) : (
               "Browser preview"
             )
@@ -713,6 +831,12 @@ function App() {
               take longer and produce more false matches.
             </p>
           </>
+        )}
+        {useCatalog && (
+          <p>
+            Index downloads use up to 75 MB and are cached when storage is
+            available.
+          </p>
         )}
         <small>Uploads · 1–15 seconds · 8 MiB maximum</small>
         <button className="primary" onClick={() => settings.current?.close()}>
