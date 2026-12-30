@@ -77,3 +77,88 @@ They do not measure transcription accuracy.
 The separate 400-query acoustic regression matched the preceding release
 on every decision, vote count and offset. It returned 376 correct matches,
 24 abstentions and zero incorrect matches.
+
+## Phase 12 retrieval checks
+
+Use the catalog build in [the deployment guide](../deploy/README.md), including
+Mutagen for ID3 genre tags. Run from the root of the checkout with the virtual
+environment active. The query cache contains derived landmarks and stays in
+the ignored reports directory.
+
+```sh
+python benchmarks/scale.py
+web/node_modules/.bin/esbuild web/tests/scale.ts --platform=node --bundle --outfile=web/node_modules/.cache/scale.cjs
+node web/node_modules/.cache/scale.cjs
+python benchmarks/held.py > reports/p12/held.jsonl
+python benchmarks/browser.py --output reports/p12/recording.json
+python benchmarks/voice.py
+web/node_modules/.bin/esbuild web/tests/probes.ts --platform=node --bundle --outfile=web/node_modules/.cache/probes.cjs
+node web/node_modules/.cache/probes.cjs
+```
+
+**Voting test.** Seed 1200 selects 1,000 excluded IDs and 5,000 other tracks.
+A five-second window at a seeded offset provides ten conditions per known track.
+The harness extracts landmarks once per condition and compares the two JS voters
+on identical postings, alternating their order. Both skip excluded IDs during
+voting but share the original catalog's hash sampling. Every comparison checks
+the winner, offset, vote count, runner-up score and all ties. Timing includes
+the exclusion check and excludes decoding, feature extraction and downloads.
+The strict single-pass gate requires 12 votes and twice the runner-up score.
+It omits additional passes in the app. See voting.json and genres.json for
+per-query data and grouped results. Missing genre tags are labeled unknown.
+
+**Held-out test.** The separate warm-cache replay uses the full recording
+matcher on one clean excerpt per excluded ID. Track exclusion cannot remove
+other releases of the same material. Count every returned track as a strict
+ID error. Use a collection with unrelated artists and recordings to measure
+performance on entirely new music.
+
+**Voice tests.** The 500 deterministic frequency probes are algorithm checks.
+Half use one oscillator and half use strong harmonics. The inputs vary pitch,
+duration and local timing. For genuine independent takes, run
+`python benchmarks/voice.py --performances PATH` with authorized recordings
+in `PATH/singing/` and `PATH/humming/`, named `000002-take1.wav` etc.
+Use the six-digit ID of the corresponding FMA excerpt. The test takes the
+first ten seconds and requires at least six. Each group is reported separately.
+
+### Local Phase 12 results
+
+Across 51,000 comparisons the shortlist and exhaustive voters agreed on every
+checked field. Median voting time fell from 3.07 to 1.50 ms and p95 from
+4.49 to 2.09 ms. These local timings are sensitive to machine load.
+
+| Single-pass condition | Correct out of 5,000 | Wrong ID |
+| --- | ---: | ---: |
+| Clean | 4,857 | 8 |
+| Echo | 2,718 | 2 |
+| Echo and 10 dB noise | 1,518 | 0 |
+| Echo, noise and drift | 1,063 | 4 |
+| 20 dB noise | 4,676 | 5 |
+| 5 dB noise | 2,630 | 5 |
+| Phone filter | 4,668 | 8 |
+| Clipping | 2,614 | 3 |
+| Dropouts | 4,785 | 9 |
+| Slower playback | 4,749 | 3 |
+
+In the single pass there were 34,278 correct and 47 wrong among 50,000 known
+queries, plus 19 returns on the 1,000 excluded IDs. Correct rates over all
+conditions for the largest tagged groups were electronic 62.4%, hip-hop
+68.1%, rock 73.1%, folk 61.7% and punk 78.7%. Genre was missing for
+11,250 queries. These are descriptive rates, with ten queries per track.
+
+The separate 400-query browser replay used all recognition passes. It improved
+from 376 to 379 correct with no wrong matches. Three misses became correct,
+one under echo plus noise and two with additional drift. Cold asset bytes
+averaged 45.51 MB. Progressive and full-cache decisions agreed.
+
+On the 20 original melody excerpts, first choice stayed at 16 correct and
+top three at 17. Median matcher time fell from 1,610 to 382 ms across local
+runs. Both versions abstained on all seven separate vocal versions and five
+noise clips. Both identified 249 of 250 synthetic probes in each group and
+abstained on the remaining two. No independent singing or humming set was
+available for this run.
+
+The full warm-cache matcher rejected 963 of 1,000 excluded clips. Of 37
+returned IDs, 23 had the same nonempty artist, including 12 with identical
+title and artist. All 37 had at least six votes. The new four- and five-vote
+corroboration rule added no returns in this test.

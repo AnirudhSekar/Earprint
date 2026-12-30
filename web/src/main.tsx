@@ -532,7 +532,8 @@ function App() {
                           : phase === "waiting"
                             ? "Allow microphone access"
                             : phase === "searching"
-                              ? progress || "Finding fingerprints…"
+                              ? progress.split("\n")[0] ||
+                                "Finding fingerprints…"
                               : melody
                                 ? "Sing or hum a tune"
                                 : needsReference
@@ -549,7 +550,9 @@ function App() {
                           : needsReference
                             ? "Choose 1–40 seconds of audio, then match an excerpt. Your files stay in this tab."
                             : busy
-                              ? "Tap the center button to cancel."
+                              ? phase === "searching" && progress.includes("\n")
+                                ? progress.split("\n")[1] + " · Tap to cancel."
+                                : "Tap the center button to cancel."
                               : "Listen for " +
                                 duration +
                                 " seconds or upload a short audio clip." +

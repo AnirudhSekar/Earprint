@@ -15,6 +15,11 @@ from earprint.audio import decode
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--catalog", type=Path, default=Path("web/dist/catalog"))
+    parser.add_argument(
+        "--performances",
+        type=Path,
+        help="Local singing/ and humming/ folders containing ID-take.wav files",
+    )
     args = parser.parse_args()
     catalog = args.catalog
     manifest = json.loads((catalog / "manifest.json").read_text())
@@ -47,6 +52,21 @@ def main():
                 ]
             )
             payload.extend(np.pad(x, (0, 80000 - len(x))).astype("<f").tobytes())
+    if args.performances:
+        by_code = {track[0]: i for i, track in enumerate(tracks)}
+        initial = len(plan)
+        for kind in ("singing", "humming"):
+            for path in sorted((args.performances / kind).glob("*.wav")):
+                code = path.stem.split("-")[0]
+                if code not in by_code:
+                    raise ValueError(f"Unknown reference ID in {path}")
+                clip = decode(path.read_bytes())[:80000]
+                if len(clip) < 48000:
+                    raise ValueError(f"Expected at least six seconds in {path}")
+                plan.append((kind, -1, [by_code[code]]))
+                payload.extend(np.pad(clip, (0, 80000 - len(clip))).astype("<f").tobytes())
+        if len(plan) == initial:
+            raise ValueError("Expected singing/ or humming/ WAV files")
     target = "web/node_modules/.cache/voice.cjs"
     subprocess.run(
         [
@@ -65,7 +85,7 @@ def main():
         check=True,
     )
     rows = [json.loads(line) for line in result.stdout.splitlines()]
-    for kind in ("vocal", "excerpt", "noise"):
+    for kind in ("vocal", "excerpt", "noise", "singing", "humming"):
         found = [r for r in rows if r["kind"] == kind]
         if found:
             print(

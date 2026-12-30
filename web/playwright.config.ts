@@ -4,7 +4,7 @@ export default defineConfig({
   workers: 1,
   timeout: 30000,
   projects: [
-    { name: "local", testMatch: "**/app.spec.ts" },
+    { name: "local", testMatch: ["**/app.spec.ts", "**/retrieval.spec.ts"] },
     {
       name: "hosted",
       testMatch: "**/hosted.spec.ts",
