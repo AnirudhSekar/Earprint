@@ -26,6 +26,33 @@ async function replay() {
   );
   if (samples.length % 40000)
     throw Error("Expected complete five-second 8 kHz clips");
+  if (process.argv[3]) {
+    const ids: number[] = JSON.parse(
+      readFileSync(process.argv[3], "utf8"),
+    ).held;
+    if (samples.length !== ids.length * 40000)
+      throw Error("Incorrect held-out sample count");
+    const omitted = new Set(ids);
+    const visit = index.visit.bind(index);
+    index.visit = (pair, fn) =>
+      visit(pair, (id, t) => {
+        if (!omitted.has(id)) fn(id, t);
+      });
+    for (const [j, source] of ids.entries()) {
+      const r = await index.recognize(
+        samples.subarray(j * 40000, (j + 1) * 40000),
+      );
+      console.log(
+        JSON.stringify({
+          source,
+          track: r.track,
+          votes: r.votes,
+          ms: r.match_ms,
+        }),
+      );
+    }
+    return;
+  }
   for (let i = 0; i < samples.length; i += 40000) {
     const clip = samples.subarray(i, i + 40000);
     // Reuse decoded partitions. Only visible partitions participate in search.

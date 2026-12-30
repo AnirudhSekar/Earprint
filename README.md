@@ -11,6 +11,8 @@ device. Clearing site data removes them. Audio stays on the device.
 ## Choosing a search
 
 - **Recording** identifies the same recording, including clips with room noise.
+  The progress display shows catalog size and index partitions separately.
+  Each of the 64 partitions can contain fingerprints from many tracks.
 - **Melody** in the hosted app compares 6–15 seconds of singing, humming or uploaded audio
   with the selected collection. This is experimental. Results are suggestions and stay
   out of the recording history. Add older private files again to calculate pitch changes.

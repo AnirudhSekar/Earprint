@@ -31,9 +31,98 @@ export function motion(x: Float32Array, step = 1600) {
   return Int8Array.from(changes);
 }
 
+// Isolate sustained harmonics in the query spectrum. The temporal median
+// suppresses short transients, the frequency median estimates broadband energy.
+// Keep only pitch changes, never synthesize or store separated audio.
+export function vocalMotion(x: Float32Array) {
+  const fft = new FFT(1024),
+    out = fft.createComplexArray();
+  const frames: Float32Array[] = [];
+  for (let i = 0; i + 1024 <= x.length; i += 400) {
+    fft.realTransform(
+      out,
+      taper.map((v, j) => v * x[i + j]),
+    );
+    frames.push(
+      Float32Array.from({ length: 480 }, (_, k) =>
+        Math.hypot(out[k * 2], out[k * 2 + 1]),
+      ),
+    );
+  }
+  const result: number[] = [];
+  let last = 0;
+  const median = (a: number[]) => a.sort((u, v) => u - v)[a.length >> 1];
+  for (let i = 0; i < frames.length; i += 4) {
+    const frame = frames[i],
+      bands = new Float32Array(460);
+    for (let k = 8; k < bands.length; k++) {
+      const h = median([
+        frames[Math.max(0, i - 1)][k],
+        frame[k],
+        frames[Math.min(frames.length - 1, i + 1)][k],
+      ]);
+      const p = median([
+        frame[k - 6],
+        frame[k - 3],
+        frame[k],
+        frame[k + 3],
+        frame[k + 6],
+      ]);
+      bands[k] = (frame[k] * h * h) / (h * h + p * p + 1e-12);
+    }
+    let best = 1e-5,
+      peak = 0;
+    const near = (k: number) => Math.max(bands[k - 1], bands[k], bands[k + 1]);
+    for (let k = 11; k < 115; k++) {
+      const score =
+        bands[k] + 0.64 * near(2 * k) + 0.42 * near(3 * k) + 0.28 * near(4 * k);
+      if (score > best && bands[k] > 0.16 * score) {
+        peak = k;
+        best = score;
+      }
+    }
+    const note = peak ? Math.round(12 * Math.log2(peak)) : 0;
+    result.push(last && note ? Math.max(-12, Math.min(12, note - last)) : 127);
+    last = note;
+  }
+  return Int8Array.from(result);
+}
+
+// Banded dynamic time warping permits local timing variation of up to 600 ms.
+// Penalize skipped transitions so a nearly flat phrase cannot dominate.
+export function warp(q: Int8Array, row: Int8Array, start: number) {
+  const n = q.length;
+  let prev = new Float32Array(n + 1).fill(Infinity),
+    cur = prev.slice();
+  prev[0] = 0;
+  for (let i = 1; i <= n; i++) {
+    cur.fill(Infinity);
+    for (let j = Math.max(1, i - 3); j <= Math.min(n, i + 3); j++) {
+      const a = q[i - 1],
+        b = row[start + j - 1];
+      const loss =
+        a === b
+          ? 0
+          : a === 127 || b === 127
+            ? 1
+            : Math.min(1, Math.abs(a - b) * 0.45);
+      cur[j] = Math.min(prev[j - 1] + loss, prev[j] + 0.62, cur[j - 1] + 0.62);
+    }
+    const tmp = prev;
+    prev = cur;
+    cur = tmp;
+  }
+  return 1 - prev[n] / n;
+}
+
 export function rank(x: Float32Array, rows: Int8Array[]) {
-  const scores = rows.map((_, id) => ({ id, score: 0 }));
-  // Three phases cover clips starting between the reference sampling instants.
+  const scores = new Float32Array(rows.length);
+  const shortlist = new Map<
+    number,
+    { offset: number; similarity: number; q: Int8Array }
+  >();
+  // A sparse dot product between interval vectors at every reference offset.
+  // Identical intervals contribute two units, adjacent nonzero intervals one.
   for (const [step, start] of [
     [1600, 0],
     [1600, 533],
@@ -42,36 +131,67 @@ export function rank(x: Float32Array, rows: Int8Array[]) {
     [1760, 0],
     [1280, 0],
     [1920, 0],
+    [0, 0],
   ]) {
-    const q = motion(x.subarray(start), step);
+    const q = step ? motion(x.subarray(start), step) : vocalMotion(x);
     const keys: number[] = [];
     for (let i = 1; i < q.length; i++)
       if (q[i] !== 127 && q[i] !== 0) keys.push(i);
-    if (keys.length < 8) continue;
-    // Test informative transitions first, abandoning offsets that cannot pass.
-    keys.sort((a, b) => Math.abs(q[b]) - Math.abs(q[a]));
     const n = keys.length;
-    // Short, sparse phrases collide more often in large collections.
+    if (n < 8) continue;
     const threshold =
       rows.length > 1000 ? Math.max(0.63, 0.9 - n * 0.009) : 0.63;
-    const allowed = Math.floor(2 * n * (1 - threshold));
+    const minimum = Math.ceil(2 * n * (threshold - 0.11));
+    // Invert the query so a reference interval touches only compatible
+    // query positions. Pad both ends to avoid branching for partial overlaps.
+    const postings = Array.from({ length: 25 }, () => [] as number[]);
+    for (const k of keys) {
+      for (let v = Math.max(-12, q[k] - 1); v <= Math.min(12, q[k] + 1); v++)
+        if (v !== 0)
+          postings[v + 12].push(((q.length - k) << 1) + Number(v === q[k]));
+    }
+    let votes = new Uint16Array(256);
     for (let id = 0; id < rows.length; id++) {
       const row = rows[id];
-      let limit = Math.min(allowed, (1 - scores[id].score) * 2 * n);
-      for (let offset = 0; offset <= row.length - q.length; offset++) {
-        let loss = 0;
-        for (let j = 0; j < n; j++) {
-          const k = keys[j],
-            v = row[offset + k];
-          loss += v === q[k] ? 0 : v !== 0 && Math.abs(v - q[k]) === 1 ? 1 : 2;
-          if (loss > limit) break;
-        }
-        if (loss <= limit) {
-          limit = loss;
-          scores[id].score = 1 - loss / (2 * n);
+      if (row.length < q.length) continue;
+      let best = minimum - 1,
+        at = -1;
+      if (votes.length < row.length + q.length)
+        votes = new Uint16Array(row.length + q.length);
+      else votes.fill(0, 0, row.length + q.length);
+      for (let pos = 0; pos < row.length; pos++) {
+        const v = row[pos];
+        if (v === 127 || !v) continue;
+        const list = postings[v + 12];
+        for (let j = 0; j < list.length; j++) {
+          const packed = list[j];
+          votes[pos + (packed >>> 1)] += 1 + (packed & 1);
         }
       }
+      for (let pos = q.length; pos <= row.length; pos++) {
+        if (votes[pos] > best) {
+          best = votes[pos];
+          at = pos - q.length;
+        }
+      }
+      if (at < 0) continue;
+      const similarity = best / (2 * n);
+      if (similarity >= threshold)
+        scores[id] = Math.max(scores[id], similarity);
+      if (similarity > (shortlist.get(id)?.similarity ?? 0))
+        shortlist.set(id, { offset: at, similarity, q });
     }
   }
-  return scores.filter((s) => s.score > 0).sort((a, b) => b.score - a.score);
+  const candidates = [...shortlist]
+    .sort((a, b) => b[1].similarity - a[1].similarity)
+    .slice(0, 96);
+  for (const [id, { offset, similarity, q }] of candidates) {
+    const refined = warp(q, rows[id], offset);
+    if (scores[id] || refined >= 0.83)
+      scores[id] = 0.72 * similarity + 0.28 * refined;
+  }
+  return [...scores.entries()]
+    .filter(([, score]) => score > 0)
+    .map(([id, score]) => ({ id, score }))
+    .sort((a, b) => b.score - a.score);
 }

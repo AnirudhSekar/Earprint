@@ -333,3 +333,33 @@ test("public melody verifies descriptors without downloading acoustic shards", a
   expect(files.some((s) => s.endsWith(".motion"))).toBeTruthy();
   expect(files.some((s) => s.endsWith(".bin"))).toBeFalsy();
 });
+
+test("progress distinguishes catalog tracks from downloaded partitions", async ({
+  page,
+}) => {
+  test.skip(!!process.env.PREVIEW_URL);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/*.bin", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .last()
+    .setInputFiles(noise(5, 8000, 40000));
+  try {
+    await expect(
+      page.getByRole("heading", { name: "Searching 3 tracks" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/0 of 64 index partitions loaded/),
+    ).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.locator(".details")).toContainText("Signal 000003");
+});

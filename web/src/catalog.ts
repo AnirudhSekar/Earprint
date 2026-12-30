@@ -1,3 +1,4 @@
+import { Voting } from "./voting";
 import { features, key, result, type Pair } from "./browser";
 import { download, prune, type Asset } from "./catalogCache";
 export type Manifest = {
@@ -79,10 +80,12 @@ export class Catalog {
   counts = new Uint32Array(size);
   shards = new Map<number, Uint32Array>();
   tracks: Track[];
+  private voting: Voting;
   constructor(tracks: Track[]) {
     if (!tracks.length || tracks.length > 524288)
       throw Error("Invalid track count");
     this.tracks = tracks;
+    this.voting = new Voting(tracks.length);
   }
   add(id: number, buffers: ArrayBuffer[], partsInfo: { first?: number }[]) {
     if (this.shards.has(id)) return;
@@ -137,29 +140,9 @@ export class Catalog {
             { length: 600 },
             (_, i) => all[Math.floor((i * (all.length - 1)) / 599)],
           );
-    const bins = new Map<number, number>();
-    let winner = 0,
-      count = 0;
     for (const pair of selected)
-      this.visit(pair, (id, frame) => {
-        const bin = (id << 12) + 2048 + frame - pair[0];
-        const n = (bins.get(bin) ?? 0) + 1;
-        bins.set(bin, n);
-        if (n > count || (n === count && bin < winner)) {
-          winner = bin;
-          count = n;
-        }
-      });
-    const id = winner >>> 12;
-    let rival = 0;
-    const tied = new Set<number>();
-    for (const [bin, n] of bins) {
-      const candidate = bin >>> 12;
-      if (candidate === id) continue;
-      if (n > rival) rival = n;
-      if (n === count) tied.add(candidate);
-    }
-    return { id, count, best: (winner & 4095) - 2048, selected, rival, tied };
+      this.visit(pair, (id, frame) => this.voting.add(id, frame - pair[0]));
+    return { ...this.voting.finish(), selected };
   }
   async recognize(samples: Float32Array, route?: Route) {
     const start = performance.now();
@@ -231,8 +214,35 @@ export class Catalog {
     const [code, title, artist] = this.tracks[id];
     // Several pairs from one short burst can agree by accident in a large catalog.
     const spread = Math.max(...anchors) - Math.min(...anchors);
+    // Weak clips can scatter evidence across frame phases. Require the
+    // same winner and offset twice before pooling distinct corroborating keys.
+    let corroborated = false;
+    if (
+      count >= 4 &&
+      count < 6 &&
+      attempts.some(
+        (p) =>
+          p !== top &&
+          p.id === id &&
+          p.count >= 4 &&
+          Math.abs(p.best - best) <= 1,
+      )
+    ) {
+      const hashes = new Set<number>(),
+        regions = new Set<number>();
+      for (const pass of attempts)
+        for (const pair of pass.selected) {
+          this.visit(pair, (track, frame) => {
+            if (track !== id || Math.abs(frame - pair[0] - best) > 1) return;
+            hashes.add(key(pair));
+            regions.add(Math.floor(frame / 10));
+          });
+        }
+      corroborated = hashes.size >= 9 && regions.size >= 5;
+    }
     const accepted =
       count >= 12 ||
+      corroborated ||
       (count >= 6 &&
         anchors.size >= 3 &&
         spread >= 20 &&
@@ -345,7 +355,15 @@ export async function recognize(
     async load(ids) {
       for (let i = 0; i < ids.length; i += 6) {
         signal.throwIfAborted();
-        progress("Searching catalog… " + index.shards.size + "/64");
+        progress(
+          "Searching " +
+            manifest.count.toLocaleString("en-US") +
+            " tracks\n" +
+            index.shards.size +
+            " of " +
+            manifest.shards.length +
+            " index partitions loaded",
+        );
         await Promise.all(
           ids.slice(i, i + 6).map(async (id) => {
             const data: ArrayBuffer[] = [];

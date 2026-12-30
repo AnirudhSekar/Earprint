@@ -48,6 +48,11 @@ at least 12 votes and twice the rival score can end the search early. More
 difficult queries can require the entire 74.9 MB acoustic index. The host sees file
 requests whose order depends on the query. Audio and raw query keys stay local.
 
+Voting groups matching events by track before checking exact offsets. A track with
+fewer total hits than the runner-up cannot change the decision. For weak matches,
+repeated agreement across frame phases allows a second check using distinct keys
+and time regions. All matching and verification runs in the browser.
+
 IndexedDB stores public assets by SHA-256. The browser verifies downloaded
 and cached bytes, replaces corrupt entries and prunes superseded assets.
 New tabs revalidate the manifest on the first search. If storage is blocked or
@@ -61,7 +66,11 @@ For each 200 ms step a 128 ms Hann window provides a dominant spectral bin
 from about 86 to 891 Hz. The index stores changes in rounded semitones,
 clipped to one octave, with 127 marking gaps. At 150 bytes per excerpt this
 adds 3,747,300 bytes. The browser fetches this asset only for Melody.
-A worker tests five speeds and multiple offsets. Unvoiced gaps and repeated
+A worker tests five speeds and multiple offsets. An additional pitch estimate
+uses a harmonic mask to suppress transients and a harmonic sum to estimate the
+fundamental. This is lightweight vocal isolation and can still pick up instruments.
+A sparse interval comparison selects up to 96 candidates for constrained dynamic
+time warping with a three-frame band. Unvoiced gaps and repeated
 query notes contribute no evidence. Accompaniment can dominate the spectrum,
 and the matcher requires at least eight changes. Treat suggestions as experimental.
 
