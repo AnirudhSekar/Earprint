@@ -45,7 +45,7 @@ Each search uses a 256 KiB presence bitmap and ranks 64 partitions by distinct
 query keys per byte. The browser tries the highest-ranked two first, then
 expands in batches up to 12, with at most six partitions in flight. A lead of
 at least 12 votes and twice the rival score can end the search early. More
-difficult queries can require the entire 74.9 MB catalog. The host sees file
+difficult queries can require the entire 74.9 MB acoustic index. The host sees file
 requests whose order depends on the query. Audio and raw query keys stay local.
 
 IndexedDB stores public assets by SHA-256. The browser verifies downloaded
@@ -53,6 +53,23 @@ and cached bytes, replaces corrupt entries and prunes superseded assets.
 New tabs revalidate the manifest on the first search. If storage is blocked or
 full, recognition still works with in-memory data. Clear site data to reset
 the cache. Traffic counts toward the shared [Hobby allowance](https://vercel.com/docs/plans/hobby).
+
+## Melody index
+
+The full build runs `scripts/contours.py` after exporting acoustic partitions.
+For each 200 ms step a 128 ms Hann window provides a dominant spectral bin
+from about 86 to 891 Hz. The index stores changes in rounded semitones,
+clipped to one octave, with 127 marking gaps. At 150 bytes per excerpt this
+adds 3,747,300 bytes. The browser fetches this asset only for Melody.
+A worker tests five speeds and multiple offsets. Unvoiced gaps and repeated
+query notes contribute no evidence. Accompaniment can dominate the spectrum,
+and the matcher requires at least eight changes. Treat suggestions as experimental.
+
+Run `python benchmarks/voice.py` from the root after building. It holds out
+each a cappella recording from its own results and checks for same-artist
+titles with the vocal suffix removed. The clips may cover different passages.
+It also checks twenty real off-grid excerpts and five noise controls.
+It measures the matcher only, excluding download and microphone time.
 
 ## Incremental releases
 
@@ -63,6 +80,8 @@ From the repository root with the Python environment activated, run
 ```sh
 VITE_CATALOG=1 npm --prefix web run build:hosted
 python scripts/catalog.py --base data/prior-catalog --db data/additions.sqlite3 --archive data/additions.zip --output web/dist/catalog
+# Supply the combined archive with all old and new FMA paths for melody matching.
+python scripts/contours.py --archive data/combined.zip
 npm --prefix web run audit:catalog
 ```
 

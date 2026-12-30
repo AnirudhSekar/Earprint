@@ -8,6 +8,21 @@ your own recordings, then return to **Identify** to match against that collectio
 The browser saves filenames, durations, IDs and fingerprints in IndexedDB on this
 device. Clearing site data removes them. Audio stays on the device.
 
+## Choosing a search
+
+- **Recording** identifies the same recording, including clips with room noise.
+- **Melody** in the hosted app compares 6–15 seconds of singing, humming or uploaded audio
+  with the selected collection. This is experimental. Results are suggestions and stay
+  out of the recording history. Add older private files again to calculate pitch changes.
+- **Lyrics** accepts typed words or English dictation on browsers with on-device speech
+  support. Check the transcript, then use the Apple Music link to search externally.
+  Only that link sends your search text to Apple. You can also match lines locally
+  against your own authorized TXT or LRC files. Each file represents one song. Its
+  filename is the result title. Leaving Lyrics clears those files from memory.
+
+Search coverage depends on the source. Earprint has no bundled commercial lyric database.
+The public melody index covers the same FMA excerpts as Recording.
+
 ## Command line
 
 Index WAV, MP3, FLAC and M4A recordings and identify a clip from your local library.

@@ -4,6 +4,7 @@ export type Manifest = {
   version: number;
   count: number;
   tracks: Asset;
+  motion?: Asset;
   directory: Asset;
   shards: (Asset & { first?: number })[][];
 };
@@ -314,6 +315,7 @@ async function loadCatalog(signal: AbortSignal) {
     void prune([
       manifest.tracks,
       manifest.directory,
+      ...(manifest.motion ? [manifest.motion] : []),
       ...manifest.shards.flat(),
     ]);
     active = {
@@ -356,4 +358,17 @@ export async function recognize(
       }
     },
   });
+}
+
+export async function motions(signal: AbortSignal) {
+  const { index, manifest } = await loadCatalog(signal);
+  if (!manifest.motion)
+    throw Error("Melody search is unavailable for this catalog.");
+  const data = await download(manifest.motion, signal);
+  if (data.byteLength !== 150 * index.tracks.length)
+    throw Error("Incomplete melody index.");
+  return index.tracks.map(([id, title, artist], i) => ({
+    name: [title || id, artist].filter(Boolean).join(" · "),
+    motion: new Int8Array(data, i * 150, 150),
+  }));
 }

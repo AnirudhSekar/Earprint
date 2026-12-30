@@ -52,3 +52,28 @@ python benchmarks/api.py --requests 40 --compare
 The first 150 names were used for tuning, the next 600 for development and the following 600 for regression analysis. The final validation uses 300 fresh names starting at 1,350. Each output (for example `reports/acoustics-1350.json`) records per-condition gains, losses, wrong IDs, held-out false matches and timings. A gain or loss is a change in correct track identification. Each track appears in eight correlated conditions. Report them individually. Different audio library versions can change the MP3 and pitch tests.
 
 For a Phase 5 snapshot, use `benchmarks/replay.py`. Compare it with an earlier fixed snapshot using `--baseline`. To measure improvements, generate a separate snapshot with `--adaptive` without that equality check. HTTP comparison runs alternate fixed, adaptive, adaptive and fixed at each concurrency to limit ordering effects. See [results and assumptions](../docs/acoustics.md).
+
+## Phase 11 voice evaluation
+
+With a local FMA Medium archive and the current static build, run
+`python benchmarks/voice.py`. The browser matcher scans 24,982 pitch contours.
+Each test uses ten seconds starting 32,643 samples into the 8 kHz audio.
+The alternate-version queries exclude the source ID before selecting suggestions.
+Targets share artist and title after stripping the a cappella suffix.
+
+| Local query set | First correct | Correct in first three | No suggestion | Median matcher time |
+| --- | ---: | ---: | ---: | ---: |
+| Separate a cappella versions | 0/7 | 0/7 | 7/7 | 1,832 ms |
+| Original recordings | 16/20 | 17/20 | 3/20 | 1,610 ms |
+| Seeded noise | — | — | 5/5 | 2,006 ms |
+
+These limited samples do not establish accuracy for live singers or humming.
+The a cappella and full excerpts can cover different sections. The loudest
+frequency in a full mix often comes from accompaniment. A controlled synthetic
+pitch and speed test checks transposition and timing in the private library.
+Speech input tests use a simulated transcript and verify local-only processing.
+They do not measure transcription accuracy.
+
+The separate 400-query acoustic regression matched the preceding release
+on every decision, vote count and offset. It returned 376 correct matches,
+24 abstentions and zero incorrect matches.

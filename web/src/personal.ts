@@ -1,7 +1,13 @@
+import { motion } from "./motion";
 import { decode, features, key, result, type Pair } from "./browser";
 import type { Session } from "./types";
 
-export type Entry = { id: string; name: string; duration: number };
+export type Entry = {
+  id: string;
+  name: string;
+  duration: number;
+  motion?: Int8Array;
+};
 let connection: Promise<IDBDatabase> | undefined;
 
 // A separate database keeps private imports out of the public cache and its eviction policy.
@@ -53,7 +59,12 @@ export async function importTrack(file: File, signal: AbortSignal) {
   signal.throwIfAborted();
   if (values.length < 12) throw Error("Too little sound to index.");
   const id = crypto.randomUUID();
-  const entry = { id, name: file.name, duration: samples.length / 8000 };
+  const entry = {
+    id,
+    name: file.name,
+    duration: samples.length / 8000,
+    motion: motion(samples),
+  };
   const sorted = Float64Array.from(values).sort();
   await store("readwrite", (tx) => {
     tx.objectStore("pairs").add(sorted, id);

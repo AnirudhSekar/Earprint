@@ -14,6 +14,17 @@ function read(asset: { file: string; sha256: string; bytes: number }) {
   assert.equal(createHash("sha256").update(bytes).digest("hex"), asset.sha256);
   return bytes;
 }
+if (manifest.motion) {
+  const data = read(manifest.motion);
+  assert.equal(data.length, 150 * manifest.count);
+  for (const change of new Int8Array(
+    data.buffer,
+    data.byteOffset,
+    data.byteLength,
+  )) {
+    assert.ok(change === 127 || Math.abs(change) <= 12);
+  }
+}
 const catalog = new Catalog(JSON.parse(read(manifest.tracks).toString("utf8")));
 assert.equal(catalog.tracks.length, manifest.count);
 assert.equal(new Set(catalog.tracks.map((row) => row[0])).size, manifest.count);

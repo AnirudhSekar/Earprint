@@ -19,6 +19,8 @@ import {
   FileAudio,
   ChevronRight,
 } from "lucide-react";
+import { Lyrics } from "./lyrics";
+import { suggest } from "./melody";
 import { Waves } from "./waves";
 import { Explorer } from "./explorer";
 import * as catalog from "./catalog";
@@ -64,7 +66,13 @@ function App() {
     "idle" | "waiting" | "listening" | "searching"
   >("idle");
   const [meter, setMeter] = useState<AnalyserNode | null>(null);
-  const [duration, setDuration] = useState(5);
+  const [mode, setMode] = useState<"Recording" | "Melody" | "Lyrics">(
+    "Recording",
+  );
+  const [suggestions, setSuggestions] = useState<string[] | null>(null);
+  const melody = mode === "Melody";
+  const [clipSeconds, setDuration] = useState(5);
+  const duration = melody ? 10 : clipSeconds;
   const [remaining, setRemaining] = useState(5);
   const [adaptive, setAdaptive] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -84,9 +92,9 @@ function App() {
   const [custom, setCustom] = useState(false);
   const [progress, setProgress] = useState("");
   const [privateMode, setPrivateMode] = useState(false);
-  const useCatalog = hasCatalog && !custom && !privateMode;
+  const useCatalog = hasCatalog && (!custom || melody) && !privateMode;
   const needsReference =
-    browserOnly && !reference && !useCatalog && !privateMode;
+    browserOnly && !melody && !reference && !useCatalog && !privateMode;
   const busy = phase !== "idle";
   const refresh = () =>
     !hosted &&
@@ -105,6 +113,8 @@ function App() {
       setError("");
       setConfirm(false);
       setSelected(null);
+      setMode("Recording");
+      setSuggestions(null);
       setPage(route());
       refresh();
       window.scrollTo(0, 0);
@@ -120,6 +130,18 @@ function App() {
   async function analyze(blob: Blob, token: AbortController) {
     if (token.signal.aborted) return;
     setPhase("searching");
+    if (melody) {
+      setProgress("Comparing melodies…");
+      const audio = await local.decode(blob, 15);
+      token.signal.throwIfAborted();
+      const names = await suggest(
+        audio,
+        privateMode || !hasCatalog,
+        token.signal,
+      );
+      if (!token.signal.aborted) setSuggestions(names);
+      return;
+    }
     const form = new FormData();
     form.append("file", blob, blob instanceof File ? blob.name : "recording");
     setProgress("");
@@ -157,6 +179,7 @@ function App() {
     }
     const token = new AbortController();
     job.current = token;
+    setSuggestions(null);
     setError("");
     setSelected(null);
     let stream: MediaStream | undefined,
@@ -379,6 +402,7 @@ function App() {
               local.clearReference();
               setReference("");
               setCustom(false);
+              setMode("Recording");
               setPrivateMode(mine);
               location.hash = "identify";
             }}
@@ -400,206 +424,272 @@ function App() {
           />
         )}
         {page === "identify" && (
-          <section
-            className={"hero " + phase}
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!needsReference) setDrag(true);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node))
-                setDrag(false);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDrag(false);
-              if (!needsReference && e.dataTransfer.files[0])
-                void start(e.dataTransfer.files[0]);
-            }}
-          >
-            {drag && <div className="drop">Drop a short audio file here</div>}
-            <div className="scene">
-              <Waves meter={meter} busy={busy} />
-              <div className="rings">
-                <div className="scale" aria-hidden="true">
-                  {Array.from({ length: 96 }, (_, i) => (
-                    <i
-                      key={i}
-                      style={{ transform: "rotate(" + i * 3.75 + "deg)" }}
-                    />
-                  ))}
-                </div>
-                <button
-                  className="record"
-                  aria-label={
-                    needsReference
-                      ? "Add reference"
-                      : busy
-                        ? "Cancel recognition"
-                        : "Start listening"
-                  }
-                  onClick={() => (busy ? job.current?.abort() : void start())}
-                >
-                  {needsReference ? (
-                    <Upload />
-                  ) : phase === "searching" ? (
-                    <LoaderCircle className="spin" />
-                  ) : busy ? (
-                    <Square fill="currentColor" />
-                  ) : (
-                    <Mic strokeWidth={1.7} />
-                  )}
-                </button>
-              </div>
-            </div>
-            {selected ? (
-              <>
-                <div aria-live="polite">{info}</div>
-                <div className="actions">
-                  <button onClick={() => setSelected(null)}>Try again</button>
-                  <a
-                    className="primary"
-                    href="#explore"
-                    onClick={() => setUseExample(false)}
+          <>
+            <div
+              className="methods"
+              role="group"
+              aria-label="Recognition method"
+            >
+              {(["Recording", "Melody", "Lyrics"] as const)
+                .filter((m) => m !== "Melody" || browserOnly)
+                .map((m) => (
+                  <button
+                    key={m}
+                    disabled={busy}
+                    aria-pressed={m === mode}
+                    onClick={() => {
+                      setMode(m);
+                      setSelected(null);
+                      setError("");
+                      setSuggestions(null);
+                    }}
                   >
-                    Explore match <ArrowRight size={16} />
-                  </a>
-                </div>
-              </>
+                    {m}
+                  </button>
+                ))}
+            </div>
+            {mode === "Lyrics" ? (
+              <Lyrics />
             ) : (
-              <>
-                <div aria-live="polite">
-                  <h1>
-                    {phase === "listening"
-                      ? "Listening… " + remaining + "s"
-                      : phase === "waiting"
-                        ? "Allow microphone access"
-                        : phase === "searching"
-                          ? progress || "Finding fingerprints…"
-                          : needsReference
-                            ? "Add a reference clip"
-                            : "Tap to identify"}
-                  </h1>
-                  <p>
-                    {needsReference
-                      ? "Choose 1–40 seconds of audio, then match an excerpt. Your files stay in this tab."
-                      : busy
-                        ? "Tap the center button to cancel."
-                        : "Listen for " +
-                          duration +
-                          " seconds or upload a short audio clip." +
-                          (origin ? " Audio is sent to " + origin + "." : "")}
-                  </p>
-                </div>
-                <div className="actions">
-                  {needsReference ? (
+              <section
+                className={"hero " + phase}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!needsReference) setDrag(true);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node))
+                    setDrag(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDrag(false);
+                  if (!needsReference && e.dataTransfer.files[0])
+                    void start(e.dataTransfer.files[0]);
+                }}
+              >
+                {drag && (
+                  <div className="drop">Drop a short audio file here</div>
+                )}
+                <div className="scene">
+                  <Waves meter={meter} busy={busy} />
+                  <div className="rings">
+                    <div className="scale" aria-hidden="true">
+                      {Array.from({ length: 96 }, (_, i) => (
+                        <i
+                          key={i}
+                          style={{ transform: "rotate(" + i * 3.75 + "deg)" }}
+                        />
+                      ))}
+                    </div>
                     <button
-                      className="primary"
-                      onClick={() => refPicker.current?.click()}
+                      className="record"
+                      aria-label={
+                        needsReference
+                          ? "Add reference"
+                          : busy
+                            ? "Cancel recognition"
+                            : "Start listening"
+                      }
+                      onClick={() =>
+                        busy ? job.current?.abort() : void start()
+                      }
                     >
-                      Choose audio
+                      {needsReference ? (
+                        <Upload />
+                      ) : phase === "searching" ? (
+                        <LoaderCircle className="spin" />
+                      ) : busy ? (
+                        <Square fill="currentColor" />
+                      ) : (
+                        <Mic strokeWidth={1.7} />
+                      )}
                     </button>
-                  ) : (
-                    <>
-                      <button
-                        disabled={busy}
-                        onClick={() => file.current?.click()}
-                      >
-                        <Upload size={17} />
-                        Upload audio
-                      </button>
-                      <button
-                        className={"settings " + (adaptive ? "on" : "")}
-                        aria-label="Recognition settings"
-                        title="Recognition settings"
-                        disabled={busy}
-                        onClick={() => settings.current?.showModal()}
-                      >
-                        <SlidersHorizontal size={18} />
-                      </button>
-                    </>
-                  )}
+                  </div>
                 </div>
-              </>
-            )}
-            {browserOnly && (
-              <>
+                {selected ? (
+                  <>
+                    <div aria-live="polite">{info}</div>
+                    <div className="actions">
+                      <button onClick={() => setSelected(null)}>
+                        Try again
+                      </button>
+                      <a
+                        className="primary"
+                        href="#explore"
+                        onClick={() => setUseExample(false)}
+                      >
+                        Explore match <ArrowRight size={16} />
+                      </a>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div aria-live="polite">
+                      <h1>
+                        {phase === "listening"
+                          ? "Listening… " + remaining + "s"
+                          : phase === "waiting"
+                            ? "Allow microphone access"
+                            : phase === "searching"
+                              ? progress || "Finding fingerprints…"
+                              : melody
+                                ? "Sing or hum a tune"
+                                : needsReference
+                                  ? "Add a reference clip"
+                                  : "Tap to identify"}
+                      </h1>
+                      <p>
+                        {melody && !busy
+                          ? "Sing one clear melody for 10 seconds. Experimental · " +
+                            (privateMode || !hasCatalog
+                              ? "My library"
+                              : "FMA Medium") +
+                            " only."
+                          : needsReference
+                            ? "Choose 1–40 seconds of audio, then match an excerpt. Your files stay in this tab."
+                            : busy
+                              ? "Tap the center button to cancel."
+                              : "Listen for " +
+                                duration +
+                                " seconds or upload a short audio clip." +
+                                (origin
+                                  ? " Audio is sent to " + origin + "."
+                                  : "")}
+                      </p>
+                    </div>
+                    <div className="actions">
+                      {needsReference ? (
+                        <button
+                          className="primary"
+                          onClick={() => refPicker.current?.click()}
+                        >
+                          Choose audio
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            disabled={busy}
+                            onClick={() => file.current?.click()}
+                          >
+                            <Upload size={17} />
+                            Upload audio
+                          </button>
+                          {!melody && (
+                            <button
+                              className={"settings " + (adaptive ? "on" : "")}
+                              aria-label="Recognition settings"
+                              title="Recognition settings"
+                              disabled={busy}
+                              onClick={() => settings.current?.showModal()}
+                            >
+                              <SlidersHorizontal size={18} />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+                {browserOnly && !melody && (
+                  <>
+                    <input
+                      hidden
+                      type="file"
+                      ref={refPicker}
+                      accept="audio/*"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        setError("");
+                        try {
+                          await local.addReference(f);
+                          setReference(f.name);
+                        } catch (e) {
+                          setError((e as Error).message);
+                        }
+                      }}
+                    />
+                    {privateMode && !busy && !selected && (
+                      <div className="alt">
+                        {hasCatalog ? (
+                          <button onClick={() => setPrivateMode(false)}>
+                            Search FMA Medium
+                          </button>
+                        ) : (
+                          <a href="#library">Manage files</a>
+                        )}
+                      </div>
+                    )}
+                    {hasCatalog &&
+                      !privateMode &&
+                      !busy &&
+                      !selected &&
+                      !reference && (
+                        <div className="alt">
+                          <button
+                            onClick={() => {
+                              setCustom(!custom);
+                              setError("");
+                            }}
+                          >
+                            {custom
+                              ? "Search FMA Medium"
+                              : "Use my own reference"}
+                          </button>
+                        </div>
+                      )}
+                    {reference && !busy && (
+                      <div className="actions">
+                        <small style={{ overflowWrap: "anywhere" }}>
+                          {reference}
+                        </small>
+                        <button
+                          onClick={() => {
+                            local.clearReference();
+                            setReference("");
+                            setCustom(false);
+                            setSelected(null);
+                          }}
+                        >
+                          Remove reference
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
                 <input
                   hidden
                   type="file"
-                  ref={refPicker}
-                  accept="audio/*"
-                  onChange={async (e) => {
+                  ref={file}
+                  accept="audio/*,.m4a,.webm,.ogg"
+                  onChange={(e) => {
                     const f = e.target.files?.[0];
+                    if (f) void start(f);
                     e.target.value = "";
-                    if (!f) return;
-                    setError("");
-                    try {
-                      await local.addReference(f);
-                      setReference(f.name);
-                    } catch (e) {
-                      setError((e as Error).message);
-                    }
                   }}
                 />
-                {privateMode && !busy && !selected && (
-                  <div className="alt">
-                    {hasCatalog ? (
-                      <button onClick={() => setPrivateMode(false)}>
-                        Search FMA Medium
-                      </button>
-                    ) : (
-                      <a href="#library">Manage files</a>
-                    )}
+                {melody && suggestions && (
+                  <div className="suggestions" aria-live="polite">
+                    <h2>
+                      {suggestions.length
+                        ? "Possible melodies"
+                        : "No close melody"}
+                    </h2>
+                    {suggestions.map((name, i) => (
+                      <strong key={i}>{name}</strong>
+                    ))}
+                    <p>
+                      {suggestions.length
+                        ? "Experimental suggestions. Check the recording to confirm."
+                        : "Try another phrase or switch to Lyrics."}
+                    </p>
                   </div>
                 )}
-                {hasCatalog &&
-                  !privateMode &&
-                  !busy &&
-                  !selected &&
-                  !reference && (
-                    <div className="alt">
-                      <button
-                        onClick={() => {
-                          setCustom(!custom);
-                          setError("");
-                        }}
-                      >
-                        {custom ? "Search FMA Medium" : "Use my own reference"}
-                      </button>
-                    </div>
-                  )}
-                {reference && !busy && (
-                  <div className="actions">
-                    <small style={{ overflowWrap: "anywhere" }}>
-                      {reference}
-                    </small>
-                    <button
-                      onClick={() => {
-                        local.clearReference();
-                        setReference("");
-                        setCustom(false);
-                        setSelected(null);
-                      }}
-                    >
-                      Remove reference
-                    </button>
-                  </div>
-                )}
-              </>
+              </section>
             )}
-            <input
-              hidden
-              type="file"
-              ref={file}
-              accept="audio/*,.m4a,.webm,.ogg"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void start(f);
-                e.target.value = "";
-              }}
-            />
-          </section>
+          </>
         )}
         {error && (
           <div role="alert">
@@ -776,7 +866,9 @@ function App() {
       <footer>
         <span>
           <Database size={13} />{" "}
-          {browserOnly ? (
+          {mode === "Lyrics" ? (
+            "On-device dictation"
+          ) : browserOnly ? (
             useCatalog ? (
               <a href="/catalog-credits.txt" target="_blank" rel="noreferrer">
                 FMA Medium · Defferrard et al.
@@ -793,7 +885,7 @@ function App() {
           )}
         </span>
         <span>•</span>
-        {origin
+        {origin && mode === "Recording"
           ? "Audio sent to recognition server"
           : "Audio stays on this device"}
       </footer>
