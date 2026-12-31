@@ -24,8 +24,9 @@ editions can refer to one song. Missing titles, common phrases and mistakes in
 transcription can produce incorrect suggestions. Suggestions stay out of exact
 recording history. Personal TXT and LRC sheets can also be searched locally.
 
-Model downloads may take a while on first use. No audio or lyrics are sent to
-a matching service. Opening the optional Apple Music link shares the query text.
+Model downloads may take a while on first use. The public app processes audio
+and search terms in the browser. An [optional local singing model](benchmarks/singing/local-model.md)
+can check empty results on the same computer through a loopback connection. Opening the optional Apple Music link shares the query text.
 See [research credits](web/public/words.txt) and [build instructions](deploy/README.md).
 
 ## Command line

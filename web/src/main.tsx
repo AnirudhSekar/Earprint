@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { enabled, recordedMatches, transcribe } from "./words";
 import { Lyrics } from "./lyrics";
+import { singingEnabled, singingMatch } from "./singing";
 import { suggest } from "./melody";
 import { Waves } from "./waves";
 import { Explorer } from "./explorer";
@@ -171,7 +172,7 @@ function App() {
         melodies.push([r.title, r.artist].filter(Boolean).join(" · "));
       const initial = lyrics.status === "fulfilled" ? lyrics.value : "";
       let notice = lyrics.status === "rejected" ? lyrics.reason.message : "";
-      const ranked = await recordedMatches(
+      let ranked = await recordedMatches(
         initial,
         melodies,
         () => {
@@ -185,6 +186,23 @@ function App() {
         return [];
       });
       if (signal.aborted) return;
+      if (
+        singingEnabled &&
+        enabled &&
+        !privateMode &&
+        !ranked.length &&
+        !melodies.length
+      ) {
+        setProgress("Checking the local singing model…");
+        try {
+          const audio = await local.decode(blob, 15, 8, 16000);
+          ranked = await singingMatch(audio, signal);
+          if (ranked.length) notice = "";
+        } catch {
+          notice = "Local singing search unavailable. Try typing the words.";
+        }
+        if (signal.aborted) return;
+      }
       setFallback({ initial, melodies, ranked, notice });
     }
     if (hosted && !searching) {

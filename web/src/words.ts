@@ -65,9 +65,10 @@ export async function lookup(
   query: string[],
   melodies: string[] = [],
   signal?: AbortSignal,
+  strict = false,
 ) {
   try {
-    return (await (index ??= load(signal)))(query, melodies);
+    return (await (index ??= load(signal)))(query, melodies, strict);
   } catch {
     index = undefined;
     throw Error("Word index unavailable. Check your connection.");

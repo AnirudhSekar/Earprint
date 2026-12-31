@@ -54,7 +54,7 @@ export function buildSearch(
   const counts = new Uint8Array(names.length);
   const scores = new Float64Array(names.length);
   const near = new Float64Array(names.length);
-  return (query: string[], melodies: string[] = []) => {
+  return (query: string[], melodies: string[] = [], strict = false) => {
     const phrase = " " + query.join(" ") + " ";
     const tunes = new Set(melodies.map(title));
     const keys = new Set<string>();
@@ -73,6 +73,8 @@ export function buildSearch(
       string,
       { name: string; score: number; versions: number }
     >();
+    const weak = new Map<string, Set<string>>();
+    const supported = new Map<string, string>();
     counts.fill(0);
     scores.fill(0);
     near.fill(0);
@@ -90,7 +92,9 @@ export function buildSearch(
     }
     for (let i = 0; i < names.length; i++) {
       const exact = counts[i];
-      if (exact < 2) continue;
+      // Singing ASR can repeat the same mistake on both audio views.
+      // Require four indexed terms before admitting an extra candidate.
+      if (exact < (strict ? 4 : 2)) continue;
       const key = (titles[i] ??= title(names[i]));
       const sung =
         key.length >= 10 &&
@@ -100,8 +104,23 @@ export function buildSearch(
       const tune = tunes.has(key);
       const score = scores[i] + (near[i] + (sung ? 5 : 0) + (tune ? 6 : 0));
       if (!sung && exact < 3 && !near[i] && !tune) continue;
-      if (score < (sung || tune ? 12 : 14)) continue;
+      if (strict && score < 18) continue;
       const name = names[i];
+      if (score < (sung || tune ? 12 : 14)) {
+        // Rescue one unambiguous title only. Alternate editions by the same
+        // artist do not count as independent support for sparse term overlap.
+        if (sung && new Set(key.split(" ")).size >= 3 && score >= 9)
+          supported.set(key, name);
+        else if (exact >= 3 && scores[i] >= 12 && key.length >= 5) {
+          const artists = weak.get(key) ?? new Set<string>();
+          const artist = name.split(" · ")[1];
+          if (!artist) continue;
+          artists.add(artist.toLowerCase());
+          weak.set(key, artists);
+          if (artists.size >= 6) supported.set(key, name.split(" · ")[0]);
+        }
+        continue;
+      }
       const prev = hits.get(key);
       if (!prev || score > prev.score)
         hits.set(key, { name, score, versions: 1 });
@@ -110,6 +129,8 @@ export function buildSearch(
         if (name.length < prev.name.length) prev.name = name;
       }
     }
+    if (!hits.size && !melodies.length && supported.size === 1)
+      return [...supported.values()];
     return [...hits.values()]
       .sort((a, b) => b.score - a.score || b.versions - a.versions)
       .slice(0, 3)
@@ -136,4 +157,10 @@ export function confirm(first: string[], second: string[]) {
   return i > 0
     ? [first[i], ...first.slice(0, i), ...first.slice(i + 1)]
     : first;
+}
+
+// Different recordings can credit a cover artist or join compound words.
+export function sameSong(a: string, b: string) {
+  const key = title(a).replaceAll(" ", "");
+  return !!key && key === title(b).replaceAll(" ", "");
 }

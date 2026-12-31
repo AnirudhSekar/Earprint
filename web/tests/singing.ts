@@ -1,3 +1,4 @@
+import { singingEnabled, singingMatch } from "../src/singing";
 import { enhance } from "../src/vocal";
 import { lookup, recordedMatches } from "../src/words";
 import { combine } from "../src/ranking";
@@ -75,6 +76,13 @@ async function setup() {
       r.title && r.status === "match" && r.votes >= 12
         ? [r.title]
         : combine(names, tunes);
+    const searchMs = Math.round(performance.now() - search) - retryMs;
+    let singingMs = 0;
+    if (singingEnabled && hits.length === 0) {
+      const t = performance.now();
+      hits.push(...(await singingMatch(audio, new AbortController().signal)));
+      singingMs = Math.round(performance.now() - t);
+    }
     const norm = (s: string) =>
       s
         .toLowerCase()
@@ -88,7 +96,8 @@ async function setup() {
       melodyMs: Math.round(speech - start),
       speechMs: Math.round(search - speech),
       retryMs,
-      searchMs: Math.round(performance.now() - search) - retryMs,
+      searchMs,
+      singingMs,
     };
   };
 }

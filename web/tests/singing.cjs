@@ -3,6 +3,7 @@ const { buildSync } = require("esbuild");
 const { readFileSync, readdirSync } = require("node:fs");
 const { execFileSync } = require("node:child_process");
 async function run() {
+  const localModel = process.env.VITE_SINGING === "1";
   const panel = JSON.parse(
     readFileSync(process.argv[2] || "benchmarks/singing/panel.json"),
   );
@@ -11,6 +12,7 @@ async function run() {
     bundle: true,
     write: false,
     define: {
+      "import.meta.env.VITE_SINGING": JSON.stringify(localModel ? "1" : "0"),
       "import.meta.env.VITE_WORDS": '"1"',
       "import.meta.url": "location.href",
     },
@@ -18,7 +20,7 @@ async function run() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const page = await browser.newPage();
-    await page.goto("http://127.0.0.1:8796");
+    await page.goto("http://127.0.0.1:" + (localModel ? 8798 : 8796));
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const worker = readdirSync(
       (process.env.SITE || "web/dist") + "/assets",
