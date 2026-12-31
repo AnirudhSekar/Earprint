@@ -1,0 +1,79 @@
+# Singing retrieval
+
+Run from the repository root with Chrome, an active Python environment and the
+[full hosted build](../../deploy/README.md) including the word index. Use a clean
+build with a single speech worker. The default panel requires the local FMA
+Medium archive. The browser fetches the model and inference runtime on first
+use. This benchmark does not upload recordings or save transcripts.
+
+In one terminal, serve the built assets on loopback.
+
+```sh
+python -m http.server 8796 --bind 127.0.0.1 --directory web/dist
+```
+
+In another terminal, run the panel and summarize its output.
+
+```sh
+mkdir -p reports
+node web/tests/singing.cjs > reports/singing.jsonl
+python benchmarks/singing/summary.py < reports/singing.jsonl
+```
+
+For independent vocal takes, pass a local JSON manifest as the first argument
+to the Node command. Use one ten-second mono or stereo WAV per take. Short
+takes are padded and longer takes are truncated. For example, save this as
+`reports/takes.json` and run `node web/tests/singing.cjs reports/takes.json`.
+
+```json
+[{"file":"reports/take-01.wav","title":"Expected title"}]
+```
+
+Use different singers, keys and tempos. Keep a separate set of previously
+unseen songs for evaluation. The default panel does not establish accuracy for
+live unaccompanied singing.
+
+## Method
+
+The 24 local recordings were selected by familiar titles and cover credits.
+Some may be namesakes. Each contributes three consecutive ten-second windows.
+The panel stores the number of frames out of 20 with a YAMNet singing or choir
+score of at least 0.10. At least two frames qualify a window for the singing
+subset. This is a screening heuristic. The panel includes accompaniment and
+instrumental sections. The same songs informed development.
+
+Each window first runs against the full in-memory fingerprint catalog as a
+control. For the actual evaluation the runner excludes its source from both
+fingerprints and melody, including a known duplicate of Take On Me. It tests
+the release speech worker, search and melody code in Chrome. Scoring ignores
+case, punctuation, edition suffixes and performer. A cover can count as a hit.
+Components run sequentially for timing. The app runs speech and melody in
+parallel and skips both for strong fingerprints. Timings exclude recording,
+initial index loading and UI work. The first speech call includes model load.
+
+## Local comparison against 5106704
+
+| Singing screen, 18 clips across 10 titles | Earlier | Updated |
+|---|---:|---:|
+| Correct first | 0 | 2 |
+| Correct in first three | 0 | 3 |
+| Only wrong suggestions | 7 | 4 |
+| No suggestion | 11 | 11 |
+
+Two first-place hits came from different windows of Take Me Out to the Ball
+Game. September Gurls ranked third once. On this small panel, most singing
+still went unrecognized. The earlier run used Chrome for words and Node for
+audio matching. The new run used Chrome throughout, so small timing differences
+in audio matching are inconclusive. Both used the same recording IDs,
+ten-second windows, source exclusions and singing screen.
+
+Across all 72 windows, first-place hits rose from 3 to 4 and top-three hits
+from 6 to 8. Wrong lists fell from 18 to 13 and abstentions rose from 48 to 51.
+All 72 source controls passed. One Crippled Inside window lost its match.
+Second Hand News dropped from first to second and one In The Ghetto window
+from second to third. Silent Night moved from second to first.
+
+Median speech inference rose from 1,209 to 2,296 ms and nonzero word lookup
+from 10 to 16 ms. Median melody time was 365 ms versus 380 ms before.
+The larger model costs more local time and download bandwidth. No hosted
+inference or paid API is required.

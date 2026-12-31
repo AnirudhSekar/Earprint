@@ -12,9 +12,11 @@ device. Clearing site data removes them. Audio stays on the device.
 
 Tap the microphone and sing a distinctive line, hum or play the recording.
 The default capture lasts ten seconds. An upload uses the same search path.
-The hosted research build checks for an exact recording first. If it misses,
+The hosted research build checks for a strong fingerprint match first. Otherwise,
 the same clip goes to local English transcription and, for six seconds or more,
-experimental melody search. Edit the words inline to update suggestions.
+experimental melody search. Agreement between words and audio boosts a title.
+Edit the words inline to update suggestions. See the [singing benchmark](benchmarks/singing/README.md)
+for coverage, limitations and local testing instructions.
 
 Word matching uses unordered statistics from 237,662 historical song records.
 This covers a different collection from the 24,982 FMA audio excerpts. Multiple
