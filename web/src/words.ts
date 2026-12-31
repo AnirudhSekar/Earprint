@@ -1,9 +1,14 @@
-import { buildSearch } from "./ranking";
+import { enhance } from "./vocal";
+import { buildSearch, words, confirm } from "./ranking";
 import { decode } from "./browser";
 export const enabled = import.meta.env.VITE_WORDS === "1";
 
 let worker: Worker | undefined;
-export async function transcribe(blob: Blob, signal: AbortSignal) {
+export async function transcribe(
+  blob: Blob,
+  signal: AbortSignal,
+  filtered = false,
+) {
   signal.throwIfAborted();
   return new Promise<string>((resolve, reject) => {
     const w = (worker ??= new Worker(
@@ -29,7 +34,9 @@ export async function transcribe(blob: Blob, signal: AbortSignal) {
     // Start the worker and its model download alongside 16 kHz decoding.
     decode(blob, 15, 8, 16000)
       .then((audio) => {
-        if (worker === w) w.postMessage(audio, [audio.buffer]);
+        if (worker !== w) return;
+        const input = filtered ? enhance(audio) : audio;
+        w.postMessage(input, [input.buffer]);
       })
       .catch(() => {
         if (worker === w) stop();
@@ -37,8 +44,8 @@ export async function transcribe(blob: Blob, signal: AbortSignal) {
   });
 }
 
-async function load() {
-  const response = await fetch("/words.dat");
+async function load(signal?: AbortSignal) {
+  const response = await fetch("/words.dat", { signal });
   if (!response.ok || !response.body) throw Error();
   const data = new Uint8Array(
     await new Response(
@@ -54,11 +61,30 @@ async function load() {
   return buildSearch(vocab, names, matrix);
 }
 let index: ReturnType<typeof load> | undefined;
-export async function lookup(query: string[], melodies: string[] = []) {
+export async function lookup(
+  query: string[],
+  melodies: string[] = [],
+  signal?: AbortSignal,
+) {
   try {
-    return (await (index ??= load()))(query, melodies);
+    return (await (index ??= load(signal)))(query, melodies);
   } catch {
     index = undefined;
     throw Error("Word index unavailable. Check your connection.");
   }
+}
+
+export async function recordedMatches(
+  text: string,
+  melodies: string[],
+  retry: () => Promise<string>,
+  signal?: AbortSignal,
+) {
+  const tokens = words(text);
+  if (tokens.length < 3) return [];
+  const first = await lookup(tokens, melodies, signal);
+  if (first.length < 2) return first;
+  const alternate = words(await retry().catch(() => ""));
+  if (alternate.length < 3) return first;
+  return confirm(first, await lookup(alternate, melodies));
 }

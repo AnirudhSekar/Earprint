@@ -19,7 +19,7 @@ import {
   FileAudio,
   ChevronRight,
 } from "lucide-react";
-import { enabled, transcribe } from "./words";
+import { enabled, recordedMatches, transcribe } from "./words";
 import { Lyrics } from "./lyrics";
 import { suggest } from "./melody";
 import { Waves } from "./waves";
@@ -69,6 +69,7 @@ function App() {
   const [meter, setMeter] = useState<AnalyserNode | null>(null);
   const [fallback, setFallback] = useState<{
     initial?: string;
+    ranked: string[];
     melodies?: string[];
     notice?: string;
   } | null>(null);
@@ -168,11 +169,23 @@ function App() {
       const melodies = tunes.status === "fulfilled" ? tunes.value : [];
       if (tentative && r.title)
         melodies.push([r.title, r.artist].filter(Boolean).join(" · "));
-      setFallback({
-        initial: lyrics.status === "fulfilled" ? lyrics.value : "",
+      const initial = lyrics.status === "fulfilled" ? lyrics.value : "";
+      let notice = lyrics.status === "rejected" ? lyrics.reason.message : "";
+      const ranked = await recordedMatches(
+        initial,
         melodies,
-        notice: lyrics.status === "rejected" ? lyrics.reason.message : "",
+        () => {
+          signal.throwIfAborted();
+          setProgress("Checking possible matches…");
+          return transcribe(blob, signal, true);
+        },
+        signal,
+      ).catch(() => {
+        notice = "Word index unavailable.";
+        return [];
       });
+      if (signal.aborted) return;
+      setFallback({ initial, melodies, ranked, notice });
     }
     if (hosted && !searching) {
       const { analysis, ...summary } = r;

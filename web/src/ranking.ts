@@ -123,3 +123,17 @@ export function combine(names: string[], melodies: string[]) {
     if (!list.has(title(name))) list.set(title(name), name);
   return [...list.values()].slice(0, 3);
 }
+
+// A second transcription can break a tie, but cannot introduce new guesses.
+export function confirm(first: string[], second: string[]) {
+  if (
+    first.length < 2 ||
+    !second.length ||
+    second.some((s) => title(s) === title(first[0]))
+  )
+    return first;
+  const i = first.findIndex((s) => title(s) === title(second[0]));
+  return i > 0
+    ? [first[i], ...first.slice(0, i), ...first.slice(i + 1)]
+    : first;
+}

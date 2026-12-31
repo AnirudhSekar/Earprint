@@ -352,3 +352,79 @@ test("progress distinguishes catalog tracks from downloaded partitions", async (
   }
   await expect(page.locator(".details")).toContainText("Signal 000003");
 });
+
+test("ambiguous singing uses a filtered second pass and leaves corrections editable", async ({
+  page,
+}) => {
+  await page.route(speech, (r) =>
+    r.fulfill({
+      contentType: "text/javascript",
+      body: 'let n=0;onmessage=()=>postMessage({text:n++?"silver amber lantern":"silver amber lantern harbor bay"})',
+    }),
+  );
+  const vocab = [
+    ...Array(51).fill(""),
+    "silver",
+    "amber",
+    "lantern",
+    "harbor",
+    "bay",
+  ];
+  const names = ["Decoy", "Confirmed", ...Array(1000).fill("Other")];
+  const rows = new Uint16Array(names.length * 32);
+  rows.set([51, 52, 54, 55]);
+  rows.set([51, 52, 53], 32);
+  await page.route("**/words.dat", (r) =>
+    r.fulfill({
+      body: gzipSync(
+        Buffer.concat([
+          Buffer.from(JSON.stringify([vocab, names]) + "\n"),
+          Buffer.from(rows.buffer),
+        ]),
+      ),
+    }),
+  );
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .last()
+    .setInputFiles(noise(57, 0, 32000));
+  const suggestion = page.locator(".suggestions > span");
+  await expect(suggestion).toContainText("Confirmed");
+  const text = page.getByLabel("Lyrics", { exact: true });
+  await expect(text).toHaveValue("silver amber lantern harbor bay");
+  await text.fill("silver amber harbor bay");
+  await expect(suggestion).toContainText("Decoy");
+});
+
+test("cancel releases the recording while the word index is pending", async ({
+  page,
+}) => {
+  await page.route(speech, (r) =>
+    r.fulfill({
+      contentType: "text/javascript",
+      body: 'onmessage=()=>postMessage({text:"silver amber lantern"})',
+    }),
+  );
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  await page.route("**/words.dat", async (r) => {
+    await gate;
+    await r.abort();
+  });
+  await page.goto("/");
+  const requested = page.waitForRequest("**/words.dat");
+  try {
+    await page
+      .locator("input[type=file]")
+      .last()
+      .setInputFiles(noise(57, 0, 32000));
+    await requested;
+    await page.getByLabel("Cancel recognition").click();
+    await expect(page.getByLabel("Start listening")).toBeVisible();
+  } finally {
+    release();
+  }
+});

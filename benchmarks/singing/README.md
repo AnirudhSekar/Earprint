@@ -77,3 +77,47 @@ Median speech inference rose from 1,209 to 2,296 ms and nonzero word lookup
 from 10 to 16 ms. Median melody time was 365 ms versus 380 ms before.
 The larger model costs more local time and download bandwidth. No hosted
 inference or paid API is required.
+
+## Checking ambiguous results
+
+For two or more lyric candidates, the browser transcribes the same audio
+again after attenuating persistent frequency bands. If the new top title
+was in the original list and the original leader is absent from the new list,
+the browser promotes that title. Otherwise the original order stays intact.
+The editable transcript remains the first one. Typed corrections skip the
+second pass. The runner reports the extra cost as `retryMs`, including
+filtering and inference, separately from the original `speechMs`.
+
+Run the additional set separately to avoid blending it with the original panel.
+
+```sh
+node web/tests/singing.cjs benchmarks/singing/standards.json > reports/standards.jsonl
+python benchmarks/singing/summary.py < reports/standards.jsonl
+```
+
+The five English-language standards were selected from different FMA IDs
+before reviewing their recognition outcomes. The same frame threshold flags
+nine of fifteen clips. Titles come from track metadata. Some recordings may
+include accompaniment, spoken sections or samples. These seasonal and
+traditional songs provide little evidence about contemporary pop.
+
+### Paired local check against a1b976f
+
+On the original 72 windows, the filtered pass changed one correct third-place
+title to first place (September Gurls). First-place hits increased from four
+to five overall and from two to three on the 18 singing-screened windows.
+Eight windows still had a correct top-three title, including three in the
+singing subset. The identical top-three coverage is intentional. No newly
+retrieved title can enter the first list through this step.
+
+Fourteen of 72 windows triggered another transcription. Median incremental
+cost on those windows was 2.70 seconds on the test Mac. This is a local timing
+sample, not a device-independent performance estimate. Both rankings used the
+same first transcript, candidate index and audio results. The original panel
+informed the choice of filter, so one gain is weak evidence of generalization.
+
+On the separate five standards, both versions identified one of nine
+singing-screened windows (O Holy Night). Three returned wrong lists and five
+abstained. Across both sets, all 87 source controls passed. Among the 27
+screened windows, 10 had fewer than three transcribed tokens. The remaining
+problem is getting the right title into the candidate list in the first place.
