@@ -20,7 +20,13 @@ async function setup() {
     );
   const visit = catalog.visit.bind(catalog);
   await lookup([]);
-  return async (id: string, title: string, bytes: string, worker: Worker) => {
+  let model: Worker | undefined;
+  return async (
+    id: string,
+    title: string,
+    bytes: string,
+    workerFile: string,
+  ) => {
     const audio = new Float32Array(
       Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)).buffer,
     );
@@ -44,6 +50,7 @@ async function setup() {
       .slice(0, 3)
       .map((x) => catalog.tracks[x.id][1]);
     const speech = performance.now();
+    const worker = (model ??= new Worker(workerFile, { type: "module" }));
     const text = await new Promise<string>((resolve, reject) => {
       worker.onmessage = (e) =>
         e.data.error

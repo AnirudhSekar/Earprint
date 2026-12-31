@@ -63,3 +63,17 @@ test("two exact terms need support from a sound-alike or melody", () => {
     "Bravo",
   ]);
 });
+
+test("lyric postings span 16-bit row boundaries and reset per query", () => {
+  const vocab = [...Array(51).fill(""), "amber", "lantern", "harbor", "silver"];
+  const names = Array(65537).fill("Other");
+  names[65535] = "First";
+  names[65536] = "Second";
+  const matrix = new Uint16Array(names.length * 32);
+  matrix.set([51, 52, 53], 65535 * 32);
+  matrix.set([51, 52, 54], 65536 * 32);
+  const find = buildSearch(vocab, names, matrix);
+  expect(find(words("amber lantern harbor"))).toEqual(["First"]);
+  expect(find(words("amber lantern silver"))).toEqual(["Second"]);
+  expect(find(words("amber lantern"))).toEqual([]);
+});

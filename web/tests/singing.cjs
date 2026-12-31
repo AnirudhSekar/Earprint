@@ -25,7 +25,7 @@ async function run() {
     ).find((x) => x.startsWith("speech.worker-") && x.endsWith(".js"));
     await page.evaluate(async (file) => {
       window.testClip = await window.setup();
-      window.model = new Worker("/assets/" + file, { type: "module" });
+      window.workerFile = "/assets/" + file;
     }, worker);
     for (const { id = "", title, frames, file } of panel) {
       const audio = execFileSync(
@@ -38,7 +38,7 @@ async function run() {
           .subarray(i * 640000, (i + 1) * 640000)
           .toString("base64");
         const result = await page.evaluate(
-          (args) => window.testClip(...args, window.model),
+          (args) => window.testClip(...args, window.workerFile),
           [id, title, bytes],
         );
         console.log(

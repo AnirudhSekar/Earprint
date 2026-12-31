@@ -8,14 +8,8 @@ export async function suggest(
 ) {
   if (audio.length < 6 * 8000)
     throw Error("Use 6–15 seconds of singing or humming.");
-  const items = mine
-    ? (await entries()).filter((x) => x.motion)
-    : await motions(signal);
+  const { rows, name } = await (mine ? personalMotions() : motions(signal));
   signal.throwIfAborted();
-  if (!items.length)
-    throw Error(
-      "Add or reimport tracks in My library to enable melody search.",
-    );
   const worker = new Worker(new URL("./motion.worker.ts", import.meta.url), {
     type: "module",
   });
@@ -36,8 +30,23 @@ export async function suggest(
     }) => {
       worker.terminate();
       signal.removeEventListener("abort", abort);
-      resolve(data.map((x) => items[x.id].name));
+      resolve(data.map((x) => name(x.id)));
     };
-    worker.postMessage({ audio, rows: items.map((item) => item.motion) });
+    worker.postMessage(
+      { audio, rows },
+      rows instanceof ArrayBuffer ? [rows] : [],
+    );
   });
+}
+
+async function personalMotions() {
+  const items = (await entries()).filter((x) => x.motion);
+  if (!items.length)
+    throw Error(
+      "Add or reimport tracks in My library to enable melody search.",
+    );
+  return {
+    rows: items.map((item) => item.motion!),
+    name: (i: number) => items[i].name,
+  };
 }
