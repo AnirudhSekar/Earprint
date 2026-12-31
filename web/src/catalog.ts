@@ -385,8 +385,11 @@ export async function motions(signal: AbortSignal) {
   const data = await download(manifest.motion, signal);
   if (data.byteLength !== 150 * index.tracks.length)
     throw Error("Incomplete melody index.");
-  return index.tracks.map(([id, title, artist], i) => ({
-    name: [title || id, artist].filter(Boolean).join(" · "),
-    motion: new Int8Array(data, i * 150, 150),
-  }));
+  return {
+    rows: data,
+    name(i: number) {
+      const [id, title, artist] = index.tracks[i];
+      return [title || id, artist].filter(Boolean).join(" · ");
+    },
+  };
 }

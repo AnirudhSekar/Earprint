@@ -26,7 +26,7 @@ export function buildSearch(
   matrix: Uint16Array,
 ) {
   const frequencies = new Uint32Array(vocab.length);
-  for (const term of matrix) frequencies[term]++;
+  for (let i = 0; i < matrix.length; i++) frequencies[matrix[i]]++;
   const ids = new Map(vocab.map((word, i) => [word, i]));
   const sounds = vocab.map(sound);
   const titles: string[] = [];
@@ -34,6 +34,26 @@ export function buildSearch(
   const idf = Float32Array.from(frequencies, (n) =>
     Math.log(names.length / (1 + n)),
   );
+  // Invert once. Splitting by high row bits keeps each posting at two bytes.
+  const blocks: {
+    base: number;
+    offsets: Uint32Array;
+    postings: Uint16Array;
+  }[] = [];
+  const size = 65536;
+  for (let base = 0; base < names.length; base += size) {
+    const rows = matrix.subarray(base * 32, (base + size) * 32);
+    const offsets = new Uint32Array(vocab.length + 1);
+    for (let i = 0; i < rows.length; i++) if (rows[i]) offsets[rows[i]]++;
+    for (let i = 1; i < offsets.length; i++) offsets[i] += offsets[i - 1];
+    const postings = new Uint16Array(offsets[vocab.length]);
+    for (let i = 0; i < rows.length; i++)
+      if (rows[i]) postings[--offsets[rows[i]]] = i >>> 5;
+    blocks.push({ base, offsets, postings });
+  }
+  const counts = new Uint8Array(names.length);
+  const scores = new Float64Array(names.length);
+  const near = new Float64Array(names.length);
   return (query: string[], melodies: string[] = []) => {
     const phrase = " " + query.join(" ") + " ";
     const tunes = new Set(melodies.map(title));
@@ -53,17 +73,23 @@ export function buildSearch(
       string,
       { name: string; score: number; versions: number }
     >();
-    for (let i = 0; i < names.length; i++) {
-      let exact = 0,
-        score = 0,
-        near = 0;
-      for (let j = i * 32; j < (i + 1) * 32 && matrix[j]; j++) {
-        const id = matrix[j];
-        if (weights[id] === 2) {
-          exact++;
-          score += idf[id];
-        } else if (weights[id]) near = Math.max(near, idf[id] * 0.55);
+    counts.fill(0);
+    scores.fill(0);
+    near.fill(0);
+    for (let id = 51; id < weights.length; id++) {
+      if (!weights[id]) continue;
+      for (const { base, offsets, postings } of blocks) {
+        for (let j = offsets[id]; j < offsets[id + 1]; j++) {
+          const i = base + postings[j];
+          if (weights[id] === 2) {
+            counts[i]++;
+            scores[i] += idf[id];
+          } else near[i] = Math.max(near[i], idf[id] * 0.55);
+        }
       }
+    }
+    for (let i = 0; i < names.length; i++) {
+      const exact = counts[i];
       if (exact < 2) continue;
       const key = (titles[i] ??= title(names[i]));
       const sung =
@@ -72,8 +98,8 @@ export function buildSearch(
         key.includes(" ") &&
         phrase.includes(" " + key + " ");
       const tune = tunes.has(key);
-      score += near + (sung ? 5 : 0) + (tune ? 6 : 0);
-      if (!sung && exact < 3 && !near && !tune) continue;
+      const score = scores[i] + (near[i] + (sung ? 5 : 0) + (tune ? 6 : 0));
+      if (!sung && exact < 3 && !near[i] && !tune) continue;
       if (score < (sung || tune ? 12 : 14)) continue;
       const name = names[i];
       const prev = hits.get(key);

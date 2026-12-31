@@ -4,7 +4,6 @@ export const enabled = import.meta.env.VITE_WORDS === "1";
 
 let worker: Worker | undefined;
 export async function transcribe(blob: Blob, signal: AbortSignal) {
-  const audio = await decode(blob, 15, 8, 16000);
   signal.throwIfAborted();
   return new Promise<string>((resolve, reject) => {
     const w = (worker ??= new Worker(
@@ -26,8 +25,15 @@ export async function transcribe(blob: Blob, signal: AbortSignal) {
     }
     signal.addEventListener("abort", stop, { once: true });
     w.onerror = stop;
-    w.onmessage = (e) => finish(e.data.text);
-    w.postMessage(audio, [audio.buffer]);
+    w.onmessage = (e) => (e.data.error ? stop() : finish(e.data.text));
+    // Start the worker and its model download alongside 16 kHz decoding.
+    decode(blob, 15, 8, 16000)
+      .then((audio) => {
+        if (worker === w) w.postMessage(audio, [audio.buffer]);
+      })
+      .catch(() => {
+        if (worker === w) stop();
+      });
   });
 }
 

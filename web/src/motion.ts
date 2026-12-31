@@ -7,14 +7,13 @@ const taper = Float32Array.from(
 );
 export function motion(x: Float32Array, step = 1600) {
   const fft = new FFT(1024),
-    out = fft.createComplexArray();
+    out = fft.createComplexArray(),
+    window = new Float32Array(taper.length);
   const changes: number[] = [];
   let last = 0;
   for (let i = 0; i + 1024 <= x.length; i += step) {
-    fft.realTransform(
-      out,
-      taper.map((v, j) => v * x[i + j]),
-    );
+    for (let j = 0; j < taper.length; j++) window[j] = taper[j] * x[i + j];
+    fft.realTransform(out, window);
     let peak = 0,
       best = 1e-10;
     for (let k = 11; k < 115; k++) {
@@ -36,18 +35,16 @@ export function motion(x: Float32Array, step = 1600) {
 // Keep only pitch changes, never synthesize or store separated audio.
 export function vocalMotion(x: Float32Array) {
   const fft = new FFT(1024),
-    out = fft.createComplexArray();
+    out = fft.createComplexArray(),
+    window = new Float32Array(taper.length);
   const frames: Float32Array[] = [];
   for (let i = 0; i + 1024 <= x.length; i += 400) {
-    fft.realTransform(
-      out,
-      taper.map((v, j) => v * x[i + j]),
-    );
-    frames.push(
-      Float32Array.from({ length: 480 }, (_, k) =>
-        Math.hypot(out[k * 2], out[k * 2 + 1]),
-      ),
-    );
+    for (let j = 0; j < taper.length; j++) window[j] = taper[j] * x[i + j];
+    fft.realTransform(out, window);
+    const frame = new Float32Array(480);
+    for (let k = 0; k < frame.length; k++)
+      frame[k] = Math.hypot(out[k * 2], out[k * 2 + 1]);
+    frames.push(frame);
   }
   const result: number[] = [];
   let last = 0;
@@ -121,6 +118,25 @@ export function rank(x: Float32Array, rows: Int8Array[]) {
     number,
     { offset: number; similarity: number; q: Int8Array }
   >();
+  // Group nonzero reference transitions once for all tempo and phase passes.
+  const offsets = new Uint32Array(rows.length * 26);
+  const Position = rows.every((row) => row.length <= 256)
+    ? Uint8Array
+    : Uint32Array;
+  const positions = new Position(
+    rows.reduce((sum, row) => sum + row.length, 0),
+  );
+  let end = 0;
+  for (let id = 0; id < rows.length; id++) {
+    const row = rows[id],
+      base = id * 26;
+    for (let i = 0; i < row.length; i++)
+      if (row[i] && row[i] !== 127) offsets[base + row[i] + 12]++;
+    for (let j = base; j < base + 26; j++) offsets[j] = end += offsets[j];
+    for (let i = row.length - 1; i >= 0; i--)
+      if (row[i] && row[i] !== 127)
+        positions[--offsets[base + row[i] + 12]] = i;
+  }
   // A sparse dot product between interval vectors at every reference offset.
   // Identical intervals contribute two units, adjacent nonzero intervals one.
   for (const [step, start] of [
@@ -159,13 +175,17 @@ export function rank(x: Float32Array, rows: Int8Array[]) {
       if (votes.length < row.length + q.length)
         votes = new Uint16Array(row.length + q.length);
       else votes.fill(0, 0, row.length + q.length);
-      for (let pos = 0; pos < row.length; pos++) {
-        const v = row[pos];
-        if (v === 127 || !v) continue;
-        const list = postings[v + 12];
+      for (let k = 0; k < 25; k++) {
+        const list = postings[k],
+          index = id * 26 + k;
+        const lo = offsets[index],
+          hi = offsets[index + 1];
+        if (lo === hi) continue;
         for (let j = 0; j < list.length; j++) {
-          const packed = list[j];
-          votes[pos + (packed >>> 1)] += 1 + (packed & 1);
+          const packed = list[j],
+            shift = packed >>> 1,
+            weight = 1 + (packed & 1);
+          for (let i = lo; i < hi; i++) votes[positions[i] + shift] += weight;
         }
       }
       for (let pos = q.length; pos <= row.length; pos++) {
