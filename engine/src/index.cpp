@@ -105,14 +105,13 @@ Index Index::build(std::span<const std::span<const std::uint32_t>> tracks) {
     }
     // Counting sort by key. Scattering tracks in catalog order leaves each key's
     // run ordered by track; only frames within a track may need sorting.
-    // 32-bit counts and cursors halve the table while building; the index
-    // itself stores 64-bit offsets, the layout Python keeps.
-    std::vector<std::uint32_t> starts(kKeys + 1, 0);
+    std::vector<std::int64_t> offsets(kKeys + 1, 0);
     for (const auto& pairs : tracks) {
-        for (const std::uint32_t p : pairs) ++starts[key_of(p) + 1];
+        for (const std::uint32_t p : pairs) ++offsets[key_of(p) + 1];
     }
-    for (std::size_t k = 0; k < kKeys; ++k) starts[k + 1] += starts[k];
-    std::vector<std::uint32_t> cursor(starts.begin(), starts.end() - 1);
+    for (std::size_t k = 0; k < kKeys; ++k) offsets[k + 1] += offsets[k];
+    // Positions fit 32 bits (checked above), which halves the cursor table.
+    std::vector<std::uint32_t> cursor(offsets.begin(), offsets.end() - 1);
     std::vector<std::int32_t> postings(total);
     for (std::size_t track = 0; track < tracks.size(); ++track) {
         const auto id = static_cast<std::int32_t>(track << 12);
@@ -121,11 +120,10 @@ Index Index::build(std::span<const std::span<const std::uint32_t>> tracks) {
         }
     }
     for (std::size_t k = 0; k < kKeys; ++k) {
-        const auto first = postings.begin() + starts[k];
-        const auto last = postings.begin() + starts[k + 1];
+        const auto first = postings.begin() + offsets[k];
+        const auto last = postings.begin() + offsets[k + 1];
         if (!std::is_sorted(first, last)) std::sort(first, last);
     }
-    std::vector<std::int64_t> offsets(starts.begin(), starts.end());
     return Index(std::move(postings), std::move(offsets));
 }
 
