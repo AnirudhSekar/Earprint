@@ -1,0 +1,55 @@
+name: Deploy to AWS Lambda
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, .dockerignore, engine/**, src/**, pyproject.toml, .github/workflows/aws.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write # GitHub OIDC for short-lived AWS credentials
+concurrency:
+  group: aws-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    # Set by `terraform output` after provisioning infra/aws; skipped until then.
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
+      ECR_REPOSITORY: ${{ vars.AWS_ECR_REPOSITORY }}
+      FUNCTION: ${{ vars.AWS_LAMBDA_FUNCTION || 'earprint-api' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push the Lambda image (arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: lambda
+          platforms: linux/arm64
+          provenance: false # Lambda accepts single-platform image manifests only.
+          push: true
+          tags: ${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          cache-from: type=gha,scope=lambda
+          cache-to: type=gha,scope=lambda,mode=max
+      - name: Update the function and wait
+        run: |
+          aws lambda update-function-code --function-name "$FUNCTION" \
+            --image-uri "$ECR_REPOSITORY:${{ github.sha }}" --query LastUpdateStatus --output text
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION"
+      - name: Smoke test the public URL
+        run: |
+          url=$(aws lambda get-function-url-config --function-name "$FUNCTION" --query FunctionUrl --output text)
+          for i in 1 2 3; do
+            body=$(curl -sS --max-time 60 "${url}health") && echo "$body" | grep -q '"ready"' && { echo "$body"; exit 0; }
+            sleep 5
+          done
+          echo "Health check failed: $body"; exit 1

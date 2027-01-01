@@ -4,7 +4,7 @@
 
 Earprint is a from-scratch reimplementation of Shazam-style audio fingerprinting ([Wang, 2003](docs/report.md#2-related-work)) that identifies short excerpts from a catalog of 24,982 FMA recordings. The public app matches audio in your browser against a static, compressed index. It also has an experimental singing fallback based on speech recognition, word statistics and melody alignment, which is much less accurate than recording matching.
 
-**[Open the live app](https://earprint-gules.vercel.app)** · [Technical report](docs/report.md) · [Hosting and optional backend](deploy/README.md)
+**[Open the live app](https://earprint-gules.vercel.app)** · [Serverless API on AWS Lambda](docs/aws.md) · [Technical report](docs/report.md) · [Hosting and optional backend](deploy/README.md)
 
 | Measured result | Value |
 |---|---:|
