@@ -1,6 +1,33 @@
 # Earprint
 
-[Open Earprint](https://earprint-gules.vercel.app) · [Hosting and optional backend](deploy/README.md)
+[![CI](https://github.com/AnirudhSekar/Earprint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AnirudhSekar/Earprint/actions/workflows/ci.yml)
+
+Earprint is a from-scratch reimplementation of Shazam-style audio fingerprinting ([Wang, 2003](docs/report.md#2-related-work)) that identifies short excerpts from a catalog of 24,982 FMA recordings. The public app matches audio in your browser against a static, compressed index. It also has an experimental singing fallback based on speech recognition, word statistics and melody alignment, which is much less accurate than recording matching.
+
+**[Open the live app](https://earprint-gules.vercel.app)** · [Technical report](docs/report.md) · [Hosting and optional backend](deploy/README.md)
+
+| Measured result | Value |
+|---|---:|
+| [Clean 5 s excerpts identified](docs/report.md#51-known-recordings-at-full-scale), 24,982 tracks | 826/833 |
+| [5 s excerpts with 10 dB noise](docs/report.md#51-known-recordings-at-full-scale) | 751/833 |
+| [Held-out clips falsely matched](docs/report.md#52-rejecting-unknown-recordings), room simulation, clean, 12 votes | 37/1000 |
+| [Browser replay](docs/report.md#54-browser-catalog), four acoustic conditions | 379/400 |
+| [Singing, correct first](docs/report.md#56-singing), browser build | 5/35 (about 14%) |
+
+These are known-track tests on simulated distortion, not real-world microphone accuracy. See the report for protocol and limitations.
+
+```mermaid
+flowchart LR
+  A[Microphone or file] --> B[Spectral peaks]
+  B --> C[Packed peak pairs]
+  C --> D[Index lookup]
+  D --> E[Vote on track and offset]
+  E -->|strong| F[Recording match]
+  E -->|otherwise| G[Singing fallback: Whisper words and melody DTW]
+  G --> H[Suggestions]
+```
+
+## Using the app
 
 In the hosted app, open **Library** to search 24,982 FMA excerpts by title, artist or ID.
 Public results link to MusicBrainz. Choose **My library → Add files** to fingerprint
