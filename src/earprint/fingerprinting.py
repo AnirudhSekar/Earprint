@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import importlib
+import os
+from typing import Any
+
 import numpy as np
 from scipy.fft import rfft
 from scipy.ndimage import maximum_filter1d
@@ -7,10 +11,23 @@ from scipy.ndimage import maximum_filter1d
 HOP = 160
 TAPER = np.hanning(512).astype("f")
 
+# Opt-in C++ fast path (pip install ./engine, then EARPRINT_NATIVE=1). It
+# reproduces these keys unless two magnitudes tie exactly; see docs/native-engine.md.
+_native: Any = None
+if os.environ.get("EARPRINT_NATIVE") == "1":
+    try:
+        _native = importlib.import_module("earprint_native")
+    except ImportError:
+        _native = None
+
 
 def landmarks(audio: np.ndarray, *, pitch: float = 1.0) -> np.ndarray:
     if len(audio) < 512:
         return np.empty(0, "<u4")
+    if _native is not None and pitch == 1.0:
+        from earprint.native import pcm
+
+        return _native.landmarks(pcm(audio))
     return features(audio, pitch=pitch)[3]
 
 
