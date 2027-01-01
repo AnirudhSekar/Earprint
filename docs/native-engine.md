@@ -159,3 +159,23 @@ Reading the numbers:
   cores. The NumPy path holds the GIL between its many short array operations.
 - Agreement in every run: 128/128 key arrays and 96/96 aligned matches on the float32
   production path.
+
+## Container check (January 2027)
+
+The backend image compiles the engine in a separate build stage and installs
+the wheel. `EARPRINT_NATIVE` defaults to 0. Two containers ran on an Apple M2
+under Docker (linux/arm64, GCC) against the full 24,982-track index. Ten
+5-second FMA excerpts were each sent three times to `/recognize`.
+
+| Container | Correct | Median warm match | Memory after startup |
+|---|---:|---:|---:|
+| NumPy (`EARPRINT_NATIVE=0`) | 10/10 | 4.3 ms | 608 MiB |
+| Native (`EARPRINT_NATIVE=1`) | 10/10 | 8.3 ms | 1.24 GiB |
+
+Apart from timing, the responses were identical. On macOS with Clang, the same
+index gave 80/80 identical `aligned_match` results and a median of 5.1 ms
+against 17.4 ms for NumPy. The Linux slowdown matches the single-thread
+fingerprinting result above: the float64 port loses to SciPy's float32 SIMD
+FFT. The native index also keeps its own copy of the postings. A float32 FFT
+and a shared posting buffer are the obvious next steps before the engine
+becomes the container default.

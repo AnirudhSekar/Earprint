@@ -13,3 +13,11 @@ src/earprint/static
 
 !src/earprint/benchmarking/
 !src/earprint/benchmarking/*.py
+
+!engine/
+!engine/CMakeLists.txt
+!engine/pyproject.toml
+!engine/include/
+!engine/include/**
+!engine/src/
+!engine/src/*.cpp
