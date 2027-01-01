@@ -121,3 +121,24 @@ singing-screened windows (O Holy Night). Three returned wrong lists and five
 abstained. Across both sets, all 87 source controls passed. Among the 27
 screened windows, 10 had fewer than three transcribed tokens. The remaining
 problem is getting the right title into the candidate list in the first place.
+
+## Vocal separation and bracket suppression (January 2027)
+
+Same 18 singing-screened clips, Whisper Base English in headless Chrome.
+HTDemucs (6-stem, 60 MB ONNX) ran on the wasm provider because headless
+Chrome lacks WebGPU. It processes only the centered 7.8 s of each window.
+
+| 18 clips | Baseline | Separation | Brackets suppressed |
+|---|---:|---:|---:|
+| Correct first | 3 | 1 | 4 |
+| Only wrong suggestions | 4 | 6 | 5 |
+| No suggestion | 11 | 11 | 9 |
+| Median speech time | 3.9–5.3 s | 11.0 s | 4.8 s |
+
+Separation lost three correct results and tripled speech time, so it is off
+unless a build sets `VITE_SEPARATE=1`. Suppressing `(` and `[` tokens keeps
+Whisper from emitting annotations such as `[Music]`. It gained Second Hand
+News without losing a hit and is now the default. One extra clip moved from
+no suggestion to a wrong list. This sample is too small to establish a
+reliable gain. The model still emits music-note symbols in about half of
+the transcripts.
