@@ -38,7 +38,8 @@ def enabled() -> bool:
 def pcm(audio: np.ndarray) -> np.ndarray:
     """Contiguous float32 stays float32; anything else is promoted to float64.
 
-    The engine computes in float64 either way, matching NumPy on float64 input.
+    The engine computes in the precision it receives, as NumPy and SciPy do:
+    float32 uploads in float32 and float64 ingestion in float64.
     """
     array = np.asarray(audio)
     if array.ndim != 1:
@@ -70,9 +71,11 @@ class NativeSearch(Search):
     def from_search(cls, search: Search) -> NativeSearch:
         native = cls.__new__(cls)
         native.__dict__.update(search.__dict__)
+        # The engine borrows these arrays (no copy when they already have this
+        # dtype and layout) and keeps them alive. Search never modifies them.
         native.engine = _require().Index(
-            np.ascontiguousarray(search.postings, dtype=np.int32),
-            np.ascontiguousarray(search.offsets, dtype=np.int64),
+            np.require(search.postings, np.int32, ["C", "A"]),
+            np.require(search.offsets, np.int64, ["C", "A"]),
         )
         return native
 

@@ -7,23 +7,25 @@ namespace earprint {
 namespace {
 
 // exp(-2 pi i k / n), exact at multiples of a quarter turn.
-void unit(int k, int n, double& re, double& im) {
+template <typename S>
+void unit(int k, int n, S& re, S& im) {
     k %= n;
     if (k * 4 % n == 0) {
-        static constexpr double kCos[] = {1, 0, -1, 0};
-        static constexpr double kSin[] = {0, -1, 0, 1};
+        static constexpr S kCos[] = {1, 0, -1, 0};
+        static constexpr S kSin[] = {0, -1, 0, 1};
         re = kCos[k * 4 / n];
         im = kSin[k * 4 / n];
         return;
     }
     const long double angle = -2.0L * std::numbers::pi_v<long double> * k / n;
-    re = static_cast<double>(std::cos(angle));
-    im = static_cast<double>(std::sin(angle));
+    re = static_cast<S>(std::cos(angle));
+    im = static_cast<S>(std::sin(angle));
 }
 
 }  // namespace
 
-RealFft512::RealFft512() {
+template <typename S>
+RealFft512<S>::RealFft512() {
     for (int half = 4; half < kHalf; half *= 2) {
         const int step = kHalf / (2 * half);
         for (int j = 0; j < half; ++j) {
@@ -38,13 +40,15 @@ RealFft512::RealFft512() {
     }
 }
 
-const RealFft512& RealFft512::shared() {
+template <typename S>
+const RealFft512<S>& RealFft512<S>::shared() {
     static const RealFft512 instance;  // thread-safe initialization since C++11
     return instance;
 }
 
+template <typename S>
 template <typename T>
-void RealFft512::transform(const T* x, Buffer<T>& out, Buffer<T>& scratch) const noexcept {
+void RealFft512<S>::transform(const T* x, Buffer<T>& out, Buffer<T>& scratch) const noexcept {
     T* re = scratch.re.data();
     T* im = scratch.im.data();
     // Pack even and odd samples as one 256-point complex sequence in
@@ -76,10 +80,10 @@ void RealFft512::transform(const T* x, Buffer<T>& out, Buffer<T>& scratch) const
     // keeps four points in registers. The operations and their order are those
     // of two radix-2 stages, so results equal the unfused transform exactly.
     for (int h = 4; h < kHalf; h *= 4) {
-        const double* w1r = stage_re_.data() + h - 4;
-        const double* w1i = stage_im_.data() + h - 4;
-        const double* w2r = stage_re_.data() + 2 * h - 4;
-        const double* w2i = stage_im_.data() + 2 * h - 4;
+        const S* w1r = stage_re_.data() + h - 4;
+        const S* w1i = stage_im_.data() + h - 4;
+        const S* w2r = stage_re_.data() + 2 * h - 4;
+        const S* w2i = stage_im_.data() + 2 * h - 4;
         for (int base = 0; base < kHalf; base += 4 * h) {
             T* r = re + base;
             T* i = im + base;
@@ -114,16 +118,24 @@ void RealFft512::transform(const T* x, Buffer<T>& out, Buffer<T>& scratch) const
     // X[k] = E + w^k O, E = (Z[k] + conj Z[256-k]) / 2, O = (Z[k] - conj Z[256-k]) / 2i.
     for (int k = 0; k < kHalf; ++k) {
         const int m = (kHalf - k) & (kHalf - 1);
-        const T er = 0.5 * (re[k] + re[m]);
-        const T ei = 0.5 * (im[k] - im[m]);
-        const T orr = 0.5 * (im[k] + im[m]);
-        const T oi = -0.5 * (re[k] - re[m]);
+        const T er = S(0.5) * (re[k] + re[m]);
+        const T ei = S(0.5) * (im[k] - im[m]);
+        const T orr = S(0.5) * (im[k] + im[m]);
+        const T oi = S(-0.5) * (re[k] - re[m]);
         out.re[k] = er + (split_re_[k] * orr - split_im_[k] * oi);
         out.im[k] = ei + (split_re_[k] * oi + split_im_[k] * orr);
     }
 }
 
-template void RealFft512::transform(const double*, Buffer<double>&, Buffer<double>&) const noexcept;
-template void RealFft512::transform(const Lanes*, Buffer<Lanes>&, Buffer<Lanes>&) const noexcept;
+template class RealFft512<double>;
+template class RealFft512<float>;
+template void RealFft512<double>::transform(const double*, Buffer<double>&,
+                                            Buffer<double>&) const noexcept;
+template void RealFft512<double>::transform(const Lanes*, Buffer<Lanes>&,
+                                            Buffer<Lanes>&) const noexcept;
+template void RealFft512<float>::transform(const float*, Buffer<float>&,
+                                           Buffer<float>&) const noexcept;
+template void RealFft512<float>::transform(const Lanes32*, Buffer<Lanes32>&,
+                                           Buffer<Lanes32>&) const noexcept;
 
 }  // namespace earprint

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -32,13 +33,19 @@ class Index {
 public:
     // Adopts Python's layout: postings are (track << 12 | frame) ordered by key,
     // then value; offsets has 2^21 + 1 monotonic entries ending at postings.size().
-    Index(std::vector<std::int32_t> postings, std::vector<std::uint32_t> offsets);
+    Index(std::vector<std::int32_t> postings, std::vector<std::int64_t> offsets);
+
+    // Reads the same layout from memory the caller owns, without copying it.
+    // `owner` keeps that memory alive and unchanged for the life of the index
+    // and of every copy; the Python binding passes the NumPy arrays here.
+    static Index borrow(std::span<const std::int32_t> postings,
+                        std::span<const std::int64_t> offsets, std::shared_ptr<const void> owner);
 
     // Builds the same layout from packed pairs, one span per track.
     static Index build(std::span<const std::span<const std::uint32_t>> tracks);
 
-    const std::vector<std::int32_t>& postings() const noexcept { return postings_; }
-    const std::vector<std::uint32_t>& offsets() const noexcept { return offsets_; }
+    std::span<const std::int32_t> postings() const noexcept { return postings_; }
+    std::span<const std::int64_t> offsets() const noexcept { return offsets_; }
 
     // Search.peak(pairs, spread=True, budget=budget, details=False).
     std::optional<Vote> peak(std::span<const std::uint32_t> pairs, std::int64_t budget) const;
@@ -54,8 +61,14 @@ public:
                                      std::int64_t budget, std::int64_t min_votes) const;
 
 private:
-    std::vector<std::int32_t> postings_;
-    std::vector<std::uint32_t> offsets_;
+    struct Storage;
+    explicit Index(const std::shared_ptr<const Storage>& storage);
+    Index(std::span<const std::int32_t> postings, std::span<const std::int64_t> offsets,
+          std::shared_ptr<const void> owner);
+
+    std::span<const std::int32_t> postings_;
+    std::span<const std::int64_t> offsets_;
+    std::shared_ptr<const void> owner_;  // immutable storage shared by copies
 };
 
 // Offset in seconds for a vote token, computed as Python does.
