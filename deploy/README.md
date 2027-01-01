@@ -166,8 +166,14 @@ Build from the repository root. Stage a standalone compact SQLite database
 without an active WAL in an otherwise empty directory. Make it readable by UID
 10001. No music archive is needed. Without the archive, matches use track paths.
 
+Every push to main publishes a multi-architecture image (linux/amd64 and
+linux/arm64) to `ghcr.io/anirudhsekar/earprint`. The tags are `latest` and the
+short commit SHA. The image includes the optional C++ engine, and
+`EARPRINT_NATIVE` selects it. Pull the published image, or build it locally:
+
 ```sh
-docker build -t earprint:preview .
+docker pull ghcr.io/anirudhsekar/earprint:latest   # or: docker build -t earprint:preview .
+docker tag ghcr.io/anirudhsekar/earprint:latest earprint:preview
 docker run --rm -p 127.0.0.1:8080:8000 \
   -e EARPRINT_WEB_ORIGIN=https://earprint-gules.vercel.app \
   --mount "type=bind,src=$PWD/data/medium.sqlite3,dst=/app/data/medium.sqlite3,readonly" \
