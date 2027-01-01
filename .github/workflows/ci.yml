@@ -55,3 +55,38 @@ jobs:
           done
           python -c "from importlib.resources import files; assert files('earprint').joinpath('record.html').is_file()"
       - run: python benchmarks/synthetic.py
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            engine/pyproject.toml
+      - name: Configure, build and run native unit tests
+        run: |
+          cmake -S engine -B build/release -DCMAKE_BUILD_TYPE=Release -DEARPRINT_WERROR=ON
+          cmake --build build/release -j
+          ctest --test-dir build/release --output-on-failure
+      - name: Native unit tests under AddressSanitizer and UBSan
+        run: |
+          cmake -S engine -B build/sanitize -DCMAKE_BUILD_TYPE=Debug \
+            -DEARPRINT_SANITIZE=ON -DEARPRINT_WERROR=ON
+          cmake --build build/sanitize -j
+          ctest --test-dir build/sanitize --output-on-failure
+      - run: python -m pip install . ./engine
+      - name: Parity tests (must not skip)
+        run: |
+          python -c "import earprint_native"
+          python -m unittest tests.test_native tests.test_regression -v
+      - name: Compact tests through the native fast path
+        env:
+          EARPRINT_NATIVE: "1"
+        run: |
+          python -m unittest tests.test_regression tests.test_acoustics -v
+          python benchmarks/synthetic.py
+      - run: python benchmarks/native.py

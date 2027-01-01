@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.20)
+project(earprint_engine VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+option(EARPRINT_TESTS "Build the native unit tests" ON)
+option(EARPRINT_PYTHON "Build the pybind11 module" OFF)
+option(EARPRINT_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(EARPRINT_WERROR "Treat warnings as errors" OFF)
+
+set(EARPRINT_WARNINGS -Wall -Wextra -Wpedantic -Wshadow)
+# No fused multiply-add contraction: GCC (ISO mode) and Clang then round the
+# FFT identically, and scalar and SIMD-lane code produce the same bits.
+add_compile_options(-ffp-contract=off)
+if(EARPRINT_WERROR)
+  list(APPEND EARPRINT_WARNINGS -Werror)
+endif()
+if(EARPRINT_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(earprint_core STATIC src/fft.cpp src/fingerprint.cpp src/index.cpp)
+target_include_directories(earprint_core PUBLIC include)
+target_compile_options(earprint_core PRIVATE ${EARPRINT_WARNINGS})
+set_target_properties(earprint_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(EARPRINT_TESTS)
+  enable_testing()
+  add_executable(earprint_tests tests/test_engine.cpp)
+  target_link_libraries(earprint_tests PRIVATE earprint_core)
+  target_compile_options(earprint_tests PRIVATE ${EARPRINT_WARNINGS})
+  add_test(NAME earprint_tests COMMAND earprint_tests)
+endif()
+
+if(EARPRINT_PYTHON OR SKBUILD)
+  find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
+  find_package(pybind11 CONFIG REQUIRED)
+  pybind11_add_module(earprint_native src/python.cpp)
+  target_link_libraries(earprint_native PRIVATE earprint_core)
+  target_compile_options(earprint_native PRIVATE ${EARPRINT_WARNINGS})
+  install(TARGETS earprint_native LIBRARY DESTINATION .)
+endif()

@@ -10,6 +10,15 @@ python benchmarks/synthetic.py
 
 This builds 32 seeded eight-second noise references in memory. It checks 96 five-second queries against the correct track and start time, including a half-hop offset. CI fails on an incorrect identification or an offset error over 21 ms. Build time covers fingerprint extraction, SQLite insertion and search construction. Match timing excludes the warm-up. Timings depend on hardware and background load, so they are reported without a fixed pass threshold.
 
+## Native engine
+
+```sh
+pip install ./engine
+python benchmarks/native.py
+```
+
+This times the NumPy reference against the optional C++20 extension on the same synthetic catalog and reports agreement on the float32 path. See [the native engine notes](../docs/native-engine.md) for the method and recorded results.
+
 ## Real-catalog comparison
 
 With a local FMA Medium archive and matching SQLite index, run once on each revision using the same dependency versions and hardware.

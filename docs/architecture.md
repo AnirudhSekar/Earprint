@@ -13,7 +13,8 @@ The original folder index stores a row per peak pair and uses 128-sample hops. T
 3. `indexing.py` runs bounded parallel reads and extraction, then writes batches of 32 through one SQLite connection. Resume compares member names and CRC values.
 4. `matching.py` uses a dense hash-offset table and contiguous postings. It ignores very common hashes to bound query work. The 16-bit track identifiers limit a search instance to 65,535 recordings.
 5. `cache.py` reuses a disposable memory map when database metadata still matches. Keep SQLite as the source of truth. A long-lived process should reload after indexing.
-6. `recognition.py` turns aligned votes into a result and reads optional reference tags. A service can load the index once and reuse it without invoking CLI parsing or opening a microphone.
+6. `native.py` optionally routes steps 2 and 4 through the C++20 extension in `engine/` when `EARPRINT_NATIVE=1`. See [the native engine notes](native-engine.md).
+7. `recognition.py` turns aligned votes into a result and reads optional reference tags. A service can load the index once and reuse it without invoking CLI parsing or opening a microphone.
 
 ## Validation policy
 

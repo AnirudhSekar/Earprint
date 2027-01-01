@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 
 from earprint.matching import Search
+from earprint.native import accelerate
 
 
 def stamp(path: Path) -> list[int]:
@@ -48,7 +49,7 @@ def load_index(path: Path, cache: bool = True) -> Search:
                         cached, mode="r", dtype="<i4", offset=256 + 8 * offset_count, shape=(size,)
                     )
                     if search.offsets[0] == 0 and search.offsets[-1] == size:
-                        return search
+                        return accelerate(search)
             except (OSError, TypeError, ValueError):
                 pass
         search = Search(db, names)
@@ -67,4 +68,4 @@ def load_index(path: Path, cache: bool = True) -> Search:
             finally:
                 if temp:
                     temp.unlink(missing_ok=True)
-        return search
+        return accelerate(search)
