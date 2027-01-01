@@ -142,3 +142,20 @@ News without losing a hit and is now the default. One extra clip moved from
 no suggestion to a wrong list. This sample is too small to establish a
 reliable gain. The model still emits music-note symbols in about half of
 the transcripts.
+
+### Release comparison (January 2027)
+
+All 72 windows of the default panel were run against the previous production build (main at a1b976f,
+with its own search code and word index) and against the new release, under the same exclusions.
+
+| Default panel | Previous production | New release |
+|---|---:|---:|
+| Correct first, all 72 | 4 | 6 |
+| Correct in first three, all 72 | 8 | 9 |
+| Correct first, 18 singing clips | 2 | 4 |
+| Only wrong suggestions, singing | 4 | 5 |
+| No suggestion, singing | 11 | 9 |
+| Exact recording controls | 72/72 | 72/72 |
+
+September Gurls (0 s) rose from third to first and Second Hand News (20 s)
+from no suggestion to first. No window lost a hit.
