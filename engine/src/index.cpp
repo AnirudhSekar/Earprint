@@ -22,6 +22,13 @@ namespace {
 constexpr std::size_t kRadixMinimum = 4096;
 constexpr int kDigitBits = 11;
 
+constexpr int kMaxPasses = (31 + kDigitBits - 1) / kDigitBits;  // tokens are below 2^31
+
+struct Scratch {
+    std::vector<std::int32_t> votes;
+    std::vector<std::int32_t> spare;
+};
+
 void radix_sort(std::vector<std::int32_t>& values, std::vector<std::int32_t>& spare,
                 std::int32_t largest) {
     if (values.size() < kRadixMinimum) {
@@ -32,7 +39,9 @@ void radix_sort(std::vector<std::int32_t>& values, std::vector<std::int32_t>& sp
     const int passes = (bits + kDigitBits - 1) / kDigitBits;
     const int digit = (bits + passes - 1) / passes;
     const std::uint32_t mask = (std::uint32_t{1} << digit) - 1;
-    thread_local std::array<std::array<std::uint32_t, (1 << kDigitBits) + 1>, 3> counts;
+    // On the stack, not in thread-local storage: in the shared library GCC's
+    // code for a thread-local histogram ran the sort 2.6x slower.
+    std::array<std::array<std::uint32_t, (1 << kDigitBits) + 1>, kMaxPasses> counts;
     for (int p = 0; p < passes; ++p) std::fill_n(counts[p].begin(), mask + 2, 0u);
     for (const std::int32_t v : values) {
         const auto u = static_cast<std::uint32_t>(v);
@@ -149,8 +158,11 @@ std::optional<Vote> Index::peak(std::span<const std::uint32_t> pairs, std::int64
         const std::uint32_t key = key_of(pairs[i]);
         total += static_cast<std::size_t>(offsets_[key + 1] - offsets_[key]);
     }
-    thread_local std::vector<std::int32_t> votes;
-    thread_local std::vector<std::int32_t> spare;
+    // Resolve the thread-local buffers once: GCC otherwise calls the TLS
+    // wrapper on every access inside the loops below.
+    thread_local Scratch scratch;
+    std::vector<std::int32_t>& votes = scratch.votes;
+    std::vector<std::int32_t>& spare = scratch.spare;
     votes.resize(total);
     std::int32_t largest = 0;
     std::size_t n = 0;
