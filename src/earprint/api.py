@@ -227,7 +227,14 @@ def create_app(
 
 def container_app() -> FastAPI:
     """Fail closed when an operator forgets to set the frontend origin."""
-    return create_app(archive=None, workers=1, web_origin=os.environ["EARPRINT_WEB_ORIGIN"])
+    from earprint.remote import index_path
+
+    return create_app(
+        index_path(DEFAULT_DB),
+        archive=None,
+        workers=1,
+        web_origin=os.environ["EARPRINT_WEB_ORIGIN"],
+    )
 
 
 def main() -> None:

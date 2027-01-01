@@ -19,9 +19,26 @@ def stamp(path: Path) -> list[int]:
     return [1, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]
 
 
+def portable_stamp(path: Path) -> list[int]:
+    """Identify database content independently of inode and mtime.
+
+    Copies (for example from S3 into a Lambda's /tmp) keep the same key. SQLite
+    bumps the header's change counter on every committed write outside WAL mode,
+    and load_index refuses cached lookups while a WAL file exists.
+    """
+    with path.open("rb") as f:
+        header = f.read(100)
+    if len(header) < 100 or not header.startswith(b"SQLite format 3\0"):
+        return [0]
+    counter = int.from_bytes(header[24:28], "big")
+    schema = int.from_bytes(header[40:44], "big")
+    return [2, path.stat().st_size, counter, schema]
+
+
 def load_index(path: Path, cache: bool = True) -> Search:
     """Map a rebuildable local posting table. SQLite remains authoritative."""
     version = stamp(path)
+    portable = portable_stamp(path)
     cached = path.with_name(path.name + ".lookup")
     wal = path.with_name(path.name + "-wal")
     cache = cache and not wal.exists()
@@ -35,7 +52,8 @@ def load_index(path: Path, cache: bool = True) -> Search:
                 key, size = header
                 offset_count = 2**21 + 1
                 if (
-                    key == version
+                    key in (version, portable)
+                    and key != [0]
                     and isinstance(size, int)
                     and size > 0
                     and cached.stat().st_size == 256 + 8 * offset_count + 4 * size
@@ -53,12 +71,12 @@ def load_index(path: Path, cache: bool = True) -> Search:
             except (OSError, TypeError, ValueError):
                 pass
         search = Search(db, names)
-        if cache and version == stamp(path) and not wal.exists():
+        if cache and version == stamp(path) and not wal.exists() and portable != [0]:
             temp = None
             try:
                 with NamedTemporaryFile(dir=path.parent, delete=False) as f:
                     temp = Path(f.name)
-                    header = json.dumps([version, len(search.postings)]).encode()
+                    header = json.dumps([portable, len(search.postings)]).encode()
                     f.write(header.ljust(255) + b"\n")
                     search.offsets.astype("<i8", copy=False).tofile(f)
                     search.postings.astype("<i4", copy=False).tofile(f)

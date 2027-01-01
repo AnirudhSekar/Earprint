@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends g++ && rm -rf /
 COPY engine /engine
 RUN pip wheel --no-cache-dir --wheel-dir /wheels /engine
 
-FROM python:3.12-slim
+FROM python:3.12-slim AS app
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml README.md ./
@@ -20,3 +20,19 @@ ENV EARPRINT_NATIVE=1
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn","earprint.api:container_app","--factory","--host","0.0.0.0","--port","8000"]
+
+# AWS Lambda variant: `docker build --target lambda`. The Lambda Web Adapter runs
+# the same uvicorn server. At startup the app downloads the index and its prebuilt
+# lookup from EARPRINT_INDEX_URI (S3) into /tmp, then reports ready on /health.
+FROM app AS lambda
+USER root
+RUN pip install --no-cache-dir "boto3>=1.35,<2"
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter
+ENV AWS_LWA_PORT=8000 \
+    AWS_LWA_READINESS_CHECK_PATH=/health \
+    AWS_LWA_ASYNC_INIT=true \
+    EARPRINT_DATA_DIR=/tmp/earprint
+USER 10001:10001
+
+# Default target: the plain container published to GHCR.
+FROM app
