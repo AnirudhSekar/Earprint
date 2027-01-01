@@ -1,5 +1,7 @@
-import { lookup } from "../src/words";
-import { combine, words } from "../src/ranking";
+import { singingEnabled, singingMatch } from "../src/singing";
+import { enhance } from "../src/vocal";
+import { lookup, recordedMatches } from "../src/words";
+import { combine } from "../src/ranking";
 import { rank } from "../src/motion";
 import { Catalog } from "../src/catalog";
 
@@ -51,22 +53,36 @@ async function setup() {
       .map((x) => catalog.tracks[x.id][1]);
     const speech = performance.now();
     const worker = (model ??= new Worker(workerFile, { type: "module" }));
-    const text = await new Promise<string>((resolve, reject) => {
-      worker.onmessage = (e) =>
-        e.data.error
-          ? reject(Error("Model unavailable"))
-          : resolve(e.data.text);
-      worker.onerror = reject;
-      worker.postMessage(audio);
-    });
-    const tokens = words(text);
+    const recognize = (input: Float32Array) =>
+      new Promise<string>((resolve, reject) => {
+        worker.onmessage = (e) =>
+          e.data.error
+            ? reject(Error("Model unavailable"))
+            : resolve(e.data.text);
+        worker.onerror = reject;
+        worker.postMessage(input);
+      });
+    const text = await recognize(audio);
+    let retryMs = 0;
     const search = performance.now();
     if (r.title && r.votes < 12) tunes.push(r.title);
-    const names = tokens.length >= 3 ? await lookup(tokens, tunes) : [];
+    const names = await recordedMatches(text, tunes, async () => {
+      const t = performance.now();
+      const result = await recognize(enhance(audio));
+      retryMs = Math.round(performance.now() - t);
+      return result;
+    });
     const hits =
       r.title && r.status === "match" && r.votes >= 12
         ? [r.title]
         : combine(names, tunes);
+    const searchMs = Math.round(performance.now() - search) - retryMs;
+    let singingMs = 0;
+    if (singingEnabled && hits.length === 0) {
+      const t = performance.now();
+      hits.push(...(await singingMatch(audio, new AbortController().signal)));
+      singingMs = Math.round(performance.now() - t);
+    }
     const norm = (s: string) =>
       s
         .toLowerCase()
@@ -79,7 +95,9 @@ async function setup() {
       suggested: hits.length > 0,
       melodyMs: Math.round(speech - start),
       speechMs: Math.round(search - speech),
-      searchMs: Math.round(performance.now() - search),
+      retryMs,
+      searchMs,
+      singingMs,
     };
   };
 }

@@ -19,8 +19,9 @@ import {
   FileAudio,
   ChevronRight,
 } from "lucide-react";
-import { enabled, transcribe } from "./words";
+import { enabled, recordedMatches, transcribe } from "./words";
 import { Lyrics } from "./lyrics";
+import { singingEnabled, singingMatch } from "./singing";
 import { suggest } from "./melody";
 import { Waves } from "./waves";
 import { Explorer } from "./explorer";
@@ -69,6 +70,7 @@ function App() {
   const [meter, setMeter] = useState<AnalyserNode | null>(null);
   const [fallback, setFallback] = useState<{
     initial?: string;
+    ranked: string[];
     melodies?: string[];
     notice?: string;
   } | null>(null);
@@ -168,11 +170,40 @@ function App() {
       const melodies = tunes.status === "fulfilled" ? tunes.value : [];
       if (tentative && r.title)
         melodies.push([r.title, r.artist].filter(Boolean).join(" · "));
-      setFallback({
-        initial: lyrics.status === "fulfilled" ? lyrics.value : "",
+      const initial = lyrics.status === "fulfilled" ? lyrics.value : "";
+      let notice = lyrics.status === "rejected" ? lyrics.reason.message : "";
+      let ranked = await recordedMatches(
+        initial,
         melodies,
-        notice: lyrics.status === "rejected" ? lyrics.reason.message : "",
+        () => {
+          signal.throwIfAborted();
+          setProgress("Checking possible matches…");
+          return transcribe(blob, signal, true);
+        },
+        signal,
+      ).catch(() => {
+        notice = "Word index unavailable.";
+        return [];
       });
+      if (signal.aborted) return;
+      if (
+        singingEnabled &&
+        enabled &&
+        !privateMode &&
+        !ranked.length &&
+        !melodies.length
+      ) {
+        setProgress("Checking the local singing model…");
+        try {
+          const audio = await local.decode(blob, 15, 8, 16000);
+          ranked = await singingMatch(audio, signal);
+          if (ranked.length) notice = "";
+        } catch {
+          notice = "Local singing search unavailable. Try typing the words.";
+        }
+        if (signal.aborted) return;
+      }
+      setFallback({ initial, melodies, ranked, notice });
     }
     if (hosted && !searching) {
       const { analysis, ...summary } = r;

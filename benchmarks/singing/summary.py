@@ -25,7 +25,15 @@ for name, group in [("all", rows), ("singing", [r for r in rows if r["singing"]]
         "empty",
         sum(not r["suggested"] for r in group),
     )
-    for key in ("acousticMs", "melodyMs", "speechMs", "searchMs"):
-        times = [r[key] for r in group if r[key]]
+    if "retryMs" in group[0]:
+        retries = [r["retryMs"] for r in group if r["retryMs"]]
+        print(
+            "filtered retries",
+            len(retries),
+            "median ms",
+            statistics.median(retries) if retries else 0,
+        )
+    for key in ("acousticMs", "melodyMs", "speechMs", "searchMs", "singingMs"):
+        times = [r[key] for r in group if r.get(key)]
         if times:
             print(key, "median", statistics.median(times))

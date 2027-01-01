@@ -1,4 +1,5 @@
-import { buildSearch, combine, words } from "../src/ranking";
+import { enhance } from "../src/vocal";
+import { buildSearch, combine, confirm, words } from "../src/ranking";
 import { test, expect } from "@playwright/test";
 import { Voting } from "../src/voting";
 import { warp, vocalMotion, rank } from "../src/motion";
@@ -76,4 +77,28 @@ test("lyric postings span 16-bit row boundaries and reset per query", () => {
   expect(find(words("amber lantern harbor"))).toEqual(["First"]);
   expect(find(words("amber lantern silver"))).toEqual(["Second"]);
   expect(find(words("amber lantern"))).toEqual([]);
+});
+
+test("filtered votes can promote an existing title without replacing candidates", () => {
+  const first = ["A · Original", "B · Original", "C · Original"];
+  expect(confirm(first, ["C (Live) · Cover"])).toEqual([
+    first[2],
+    first[0],
+    first[1],
+  ]);
+  for (const second of [[], ["Unrelated"], ["B", "A"]])
+    expect(confirm(first, second)).toEqual(first);
+  expect(confirm([], ["C"])).toEqual([]);
+});
+
+test("backing suppression preserves silence, timing and the unfiltered signal", () => {
+  const input = new Float32Array(16385);
+  expect(enhance(input).every((x) => x === 0)).toBe(true);
+  for (const i of [0, 1234, 16384]) input[i] = 1;
+  const copy = input.slice();
+  const output = enhance(input);
+  expect(output.length).toBe(input.length);
+  expect(output.every(Number.isFinite)).toBe(true);
+  expect(input.every((x, i) => x === copy[i])).toBe(true);
+  for (const i of [0, 1234, 16384]) expect(output[i]).toBeGreaterThan(0.8);
 });

@@ -37,22 +37,29 @@ export function findLines(phrase: string, sheets: Sheet[]) {
 
 export function Lyrics({
   initial = "",
+  ranked,
   melodies = empty,
   notice = "",
 }: {
   initial?: string;
+  ranked: string[];
   melodies?: string[];
   notice?: string;
 }) {
   const [text, setText] = useState(initial);
   const [sheets, setSheets] = useState<Sheet[]>([]);
-  const [names, setNames] = useState<string[]>([]);
+  const [names, setNames] = useState(ranked);
   const [message, setMessage] = useState(notice);
   const matches = useMemo(
     () => findLines(text, sheets).map((x) => x.name),
     [text, sheets],
   );
   useEffect(() => {
+    if (text === initial) {
+      setNames(ranked);
+      setMessage(notice);
+      return;
+    }
     const tokens = words(text);
     setNames([]);
     if (!enabled || tokens.length < 3) {
@@ -61,25 +68,22 @@ export function Lyrics({
     }
     let live = true;
     setMessage("Looking up words…");
-    const timer = setTimeout(
-      async () => {
-        try {
-          const results = await lookup(tokens, melodies);
-          if (live) {
-            setNames(results);
-            setMessage("");
-          }
-        } catch {
-          if (live) setMessage("Word index unavailable.");
+    const timer = setTimeout(async () => {
+      try {
+        const results = await lookup(tokens, melodies);
+        if (live) {
+          setNames(results);
+          setMessage("");
         }
-      },
-      text === initial ? 0 : 180,
-    );
+      } catch {
+        if (live) setMessage("Word index unavailable.");
+      }
+    }, 180);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [text, notice, melodies, initial]);
+  }, [text, notice, melodies, initial, ranked]);
   async function add(files: File[]) {
     if (files.length > 200 || files.reduce((n, f) => n + f.size, 0) > 2_000_000)
       return setMessage("Choose up to 200 sheets totaling 2 MB.");
