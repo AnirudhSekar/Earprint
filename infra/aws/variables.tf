@@ -37,10 +37,10 @@ variable "max_concurrency" {
   default     = null
 }
 
-variable "github_repository" {
-  description = "owner/name allowed to deploy from main via GitHub OIDC."
+variable "github_subject" {
+  description = "OIDC subject prefix for the repository. This repo uses GitHub's immutable form (owner@id/name@id); see `gh api repos/OWNER/REPO/actions/oidc/customization/sub`."
   type        = string
-  default     = "AnirudhSekar/Earprint"
+  default     = "repo:AnirudhSekar@77504087/Earprint@1516004720"
 }
 
 variable "budget_email" {
