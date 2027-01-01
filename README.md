@@ -129,12 +129,12 @@ See the [architecture decisions](docs/architecture.md) and [benchmark instructio
 
 ### Optional C++20 engine
 
-`engine/` ports compact fingerprinting, the hash-offset index and aligned voting to C++20 with a self-written FFT and pybind11 bindings. Python remains the reference and the default. Differential tests compare keys, postings and match results with the NumPy path, and CI also runs the native tests under AddressSanitizer and UBSan. Voting is about 7x faster and index construction about 8x faster on an Apple M2; single-thread fingerprinting gains little. See [the native engine notes](docs/native-engine.md) for the parity method and measurements.
+`engine/` ports compact fingerprinting, the hash-offset index and aligned voting to C++20 with a self-written FFT (float32 or float64, following the input like SciPy), a radix-sort vote count and pybind11 bindings that borrow NumPy's posting list without copying it. Python remains the reference; the Docker image enables the engine by default. Differential tests compare keys, postings and match results with the NumPy path, and CI also runs the native tests under AddressSanitizer and UBSan. On the 24,982-track index in the Linux container, a warm `/recognize` match takes a median 2.0–2.5 ms natively against 3.9–4.5 ms for NumPy, with identical responses and the same memory. See [the native engine notes](docs/native-engine.md) for the parity method and measurements.
 
 ```sh
 pip install ./engine                 # builds the earprint_native extension
 python -m unittest tests.test_native -v
-EARPRINT_NATIVE=1 earprint-api       # opt in; unset to use NumPy only
+EARPRINT_NATIVE=1 earprint-api       # opt in locally; the Docker image sets it (0 for NumPy)
 ```
 
 ## Single-file recognition

@@ -8,11 +8,14 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "earprint/fft.hpp"
@@ -101,28 +104,34 @@ void test_taper() {
     CHECK(t[255] > 0.99999f && t[255] <= 1.0f);
 }
 
-void test_fft_against_dft() {
-    const auto x32 = noise(kWindow, 7);
-    std::vector<double> x(x32.begin(), x32.end());
+// Transforms x with RealFft512<S>, checks every SIMD lane against the scalar
+// transform and returns the worst magnitude error against a long-double DFT,
+// relative to the largest magnitude.
+template <typename S>
+double fft_error(const std::vector<float>& x32) {
+    using Fft = RealFft512<S>;
+    using V = typename Simd<S>::Vector;
+    constexpr int width = Simd<S>::kWidth;
+    std::vector<S> x(x32.begin(), x32.end());
     std::array<double, kBins> fast{};
-    RealFft512::Buffer<double> out{};
-    RealFft512::Buffer<double> scratch{};
-    RealFft512::shared().transform(x.data(), out, scratch);
-    for (int k = 0; k < kBins; ++k) fast[k] = std::hypot(out.re[k], out.im[k]);
+    typename Fft::template Buffer<S> out{};
+    typename Fft::template Buffer<S> scratch{};
+    Fft::shared().transform(x.data(), out, scratch);
+    for (int k = 0; k < kBins; ++k) fast[k] = std::hypot(double{out.re[k]}, double{out.im[k]});
     // Every lane of a batch must reproduce the scalar transform exactly.
-    std::array<Lanes, kWindow> batch{};
+    std::array<V, kWindow> batch{};
     for (int n = 0; n < kWindow; ++n) {
-        for (int lane = 0; lane < kLanes; ++lane) batch[n][lane] = (lane % 2 ? -1.0 : 1.0) * x[n];
+        for (int lane = 0; lane < width; ++lane) batch[n][lane] = (lane % 2 ? -x[n] : x[n]);
     }
-    RealFft512::Buffer<Lanes> lanes{};
-    RealFft512::Buffer<Lanes> lane_scratch{};
-    RealFft512::shared().transform(batch.data(), lanes, lane_scratch);
+    typename Fft::template Buffer<V> lanes{};
+    typename Fft::template Buffer<V> lane_scratch{};
+    Fft::shared().transform(batch.data(), lanes, lane_scratch);
     bool same = true;
     for (int k = 0; k < kBins; ++k) {
-        for (int lane = 0; lane < kLanes; ++lane) {
-            const double sign = lane % 2 ? -1.0 : 1.0;
-            same = same && lanes.re[k][lane] == sign * out.re[k];
-            same = same && lanes.im[k][lane] == sign * out.im[k];
+        for (int lane = 0; lane < width; ++lane) {
+            const S re = lane % 2 ? -out.re[k] : out.re[k];
+            const S im = lane % 2 ? -out.im[k] : out.im[k];
+            same = same && lanes.re[k][lane] == re && lanes.im[k][lane] == im;
         }
     }
     CHECK(same);
@@ -137,7 +146,36 @@ void test_fft_against_dft() {
         worst = std::max(worst, std::abs(fast[k] - exact));
         scale = std::max(scale, exact);
     }
-    CHECK(worst <= 1e-13 * scale);
+    return worst / scale;
+}
+
+void test_fft_against_dft() {
+    for (unsigned seed : {7u, 8u, 9u}) {
+        const auto x = noise(kWindow, seed);
+        CHECK(fft_error<double>(x) <= 1e-13);
+        // Single precision: a few float ulps over nine butterfly stages.
+        CHECK(fft_error<float>(x) <= 2e-6);
+    }
+}
+
+void test_float32_tracks_float64() {
+    // The same float32 PCM through both precisions. Keys may only differ where
+    // magnitudes nearly tie, which random noise makes rare.
+    const auto x = noise(5 * kRate, 21);
+    const std::vector<double> x64(x.begin(), x.end());
+    const auto a = spectrum(std::span<const float>(x));
+    const auto b = spectrum(std::span<const double>(x64));
+    double worst = 0, scale = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        worst = std::max(worst, std::abs(a[i] - b[i]));
+        scale = std::max(scale, b[i]);
+    }
+    CHECK(worst <= 2e-6 * scale);
+    const auto k32 = landmarks(std::span<const float>(x));
+    const auto k64 = landmarks(std::span<const double>(x64));
+    std::size_t common = 0;
+    for (const std::uint32_t p : k32) common += std::find(k64.begin(), k64.end(), p) != k64.end();
+    CHECK(common * 100 >= k64.size() * 99);
 }
 
 void test_silence_and_tone() {
@@ -192,7 +230,7 @@ void test_index_and_matching() {
     for (const auto& p : pairs) total += p.size();
     CHECK(index.postings().size() == total);
     CHECK(index.offsets().size() == kKeys + 1);
-    CHECK(index.offsets().back() == total);
+    CHECK(index.offsets().back() == static_cast<std::int64_t>(total));
     std::size_t unsorted = 0;
     for (std::size_t k = 0; k < kKeys; ++k) {
         const auto first = index.postings().begin() + index.offsets()[k];
@@ -228,8 +266,8 @@ void test_index_and_matching() {
 }
 
 void test_index_validation() {
-    std::vector<std::uint32_t> offsets(kKeys + 1, 0);
-    CHECK(throws<std::invalid_argument>([&] { Index({}, std::vector<std::uint32_t>(3, 0)); }));
+    std::vector<std::int64_t> offsets(kKeys + 1, 0);
+    CHECK(throws<std::invalid_argument>([&] { Index({}, std::vector<std::int64_t>(3, 0)); }));
     CHECK(throws<std::invalid_argument>([&] { Index({5}, offsets); }));  // does not span
     offsets.back() = 1;
     CHECK(throws<std::invalid_argument>([&] { Index({3000}, offsets); }));  // frame > 2047
@@ -242,6 +280,81 @@ void test_index_validation() {
     CHECK(throws<std::invalid_argument>([&] { Index::build(none); }));
 }
 
+void test_borrowed_index() {
+    std::vector<std::vector<std::uint32_t>> pairs;
+    for (unsigned i = 0; i < 3; ++i) pairs.push_back(landmarks(std::span<const float>(noise(4 * kRate, 50 + i))));
+    std::vector<std::span<const std::uint32_t>> spans(pairs.begin(), pairs.end());
+    const Index built = Index::build(spans);
+    auto storage = std::make_shared<std::pair<std::vector<std::int32_t>, std::vector<std::int64_t>>>(
+        std::vector<std::int32_t>(built.postings().begin(), built.postings().end()),
+        std::vector<std::int64_t>(built.offsets().begin(), built.offsets().end()));
+    std::optional<Index> borrowed = Index::borrow(storage->first, storage->second, storage);
+    CHECK(borrowed->postings().data() == storage->first.data());
+    const std::weak_ptr<const void> watch = storage;
+    storage.reset();
+    CHECK(!watch.expired());  // the index keeps its owner alive
+    const Index copy = *borrowed;
+    borrowed.reset();
+    CHECK(!watch.expired());
+    CHECK(copy.peak(pairs[1], 600)->track == 1);
+    {
+        const Index moved = copy;
+        (void)moved;
+    }
+    CHECK(std::equal(copy.postings().begin(), copy.postings().end(), built.postings().begin()));
+}
+
+// Reference vote: gather and comparison-sort, as the Python port does.
+std::optional<Vote> sorted_peak(const Index& index, std::span<const std::uint32_t> pairs) {
+    std::vector<std::int32_t> votes;
+    std::int32_t selected = 0;
+    for (const std::uint32_t p : pairs) {
+        const auto first = index.offsets()[key_of(p)], last = index.offsets()[key_of(p) + 1];
+        if (last == first || last - first > kCommonHash) continue;
+        ++selected;
+        for (auto i = first; i < last; ++i) {
+            votes.push_back(index.postings()[static_cast<std::size_t>(i)] + 2048 -
+                            static_cast<std::int32_t>(frame_of(p)));
+        }
+    }
+    if (votes.empty()) return std::nullopt;
+    std::sort(votes.begin(), votes.end());
+    std::int32_t token = votes[0];
+    std::size_t best = 0;
+    for (std::size_t i = 0, j; i < votes.size(); i = j) {
+        for (j = i + 1; j < votes.size() && votes[j] == votes[i];) ++j;
+        if (j - i > best) best = j - i, token = votes[i];
+    }
+    return Vote{token >> 12, token, static_cast<std::int32_t>(best), selected};
+}
+
+void test_radix_vote_matches_sort() {
+    // Few votes take the comparison sort; about 15k votes over 1000 tracks take
+    // two radix passes, and about 115k votes over 65535 tracks take three.
+    std::mt19937 rng(5);
+    const std::pair<std::size_t, int> catalogs[] = {{1, 24}, {300, 24}, {1000, 200}, {kMaxTracks, 24}};
+    for (const auto& [tracks, per_track] : catalogs) {
+        std::vector<std::vector<std::uint32_t>> pairs(tracks);
+        std::uniform_int_distribution<std::uint32_t> key(0, 4095), frame(0, 2047);
+        for (auto& p : pairs) {
+            for (int i = 0; i < per_track; ++i) p.push_back((key(rng) << 11) | frame(rng));
+        }
+        std::vector<std::span<const std::uint32_t>> spans(pairs.begin(), pairs.end());
+        const Index index = Index::build(spans);
+        for (int q = 0; q < 20; ++q) {
+            std::vector<std::uint32_t> query;
+            for (int i = 0; i < 300; ++i) query.push_back((key(rng) << 11) | frame(rng));
+            const auto fast = index.peak(query, 1 << 20);
+            const auto slow = sorted_peak(index, query);
+            CHECK(fast.has_value() == slow.has_value());
+            if (fast && slow) {
+                CHECK(fast->token == slow->token && fast->votes == slow->votes &&
+                      fast->selected == slow->selected);
+            }
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -250,10 +363,13 @@ int main() {
         {"frames", test_frames},
         {"taper", test_taper},
         {"fft_against_dft", test_fft_against_dft},
+        {"float32_tracks_float64", test_float32_tracks_float64},
         {"silence_and_tone", test_silence_and_tone},
         {"crops_share_interior_pairs", test_crops_share_interior_pairs},
         {"index_and_matching", test_index_and_matching},
         {"index_validation", test_index_validation},
+        {"borrowed_index", test_borrowed_index},
+        {"radix_vote_matches_sort", test_radix_vote_matches_sort},
     };
     for (const auto& [name, fn] : tests) {
         const int before = failures;

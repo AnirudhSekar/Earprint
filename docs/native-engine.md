@@ -2,8 +2,8 @@
 
 `engine/` holds a C++20 port of the compact recognition path: landmark extraction
 (`fingerprinting.py`), the dense hash-offset index and aligned voting (`matching.py`).
-Python stays the reference and the default. The extension is an opt-in fast path
-and never a dependency: without it every import, command and test still works.
+Python stays the reference. The extension is never a dependency: without it every
+import, command and test still works. The Docker image enables it by default.
 
 ## What is ported
 
@@ -46,67 +46,79 @@ Use it from Python in one of two ways:
   index loaded by `cache.load_index` through the extension. Set it before start.
 - `earprint.native.NativeSearch.from_search(search)` wraps an existing index
   explicitly. It is a `Search`, so `aligned_match` and `robust_match` accept it.
-  It copies the postings (4 bytes each) and the offset table (8 MiB as uint32) into
-  native memory and keeps the NumPy arrays for the detailed path, so an accelerated
-  index uses roughly twice the posting memory.
+  It borrows the NumPy postings and offsets (no copy when they are already
+  C-contiguous, aligned int32 and int64) and holds references to them for the life
+  of the index, so an accelerated index adds no posting memory. The arrays must not
+  be modified afterwards; `Search` never does.
 
-The module takes 1-D contiguous float32 or float64 PCM. `earprint.native.pcm`
-keeps float32 as is and promotes anything else to float64. Native work runs with the
+The module takes 1-D contiguous float32 or float64 PCM and computes in that
+precision, as SciPy does. `earprint.native.pcm` keeps float32 as is (the service's
+decoded uploads) and promotes anything else to float64 (ingestion). Native work runs with the
 GIL released; the index is immutable after construction and each call owns its
 scratch buffers, so threads can share one index.
 
 ## Numerical design and tolerance
 
-The FFT is written from scratch: the 512 real samples are packed as a 256-point
-complex sequence, transformed by iterative radix-2 decimation in time (stages fused in
-pairs) and split into the real spectrum. It computes in float64, two frames per
-16-byte SIMD vector, with `-ffp-contract=off` so GCC and Clang round identically and
-a frame's result does not depend on its batch. A float32 sample times the float32
-taper is exact in float64, so the native input to the FFT equals NumPy's on float64
-PCM bit for bit. Differences start in the FFT's rounding order.
+The FFT is written from scratch and templated on precision: the 512 real samples are
+packed as a 256-point complex sequence, transformed by iterative radix-2 decimation in
+time (stages fused in pairs, twiddles precomputed once in long double and rounded to
+the working precision, one immutable plan shared by all threads) and split into the
+real spectrum. It runs one frame per SIMD lane (two float64 or four float32 frames per
+16-byte vector), with `-ffp-contract=off` so GCC and Clang round identically and a
+frame's result does not depend on its batch.
 
-- **Spectrum.** `test_spectrum_within_tolerance` requires every magnitude within
-  1e-13 of the clip's largest magnitude. The measured worst case over the test signals
-  is 7.1e-16 (about 3 ulp). Native ranks bins by squared magnitude and takes the square
-  root for the six winners; `sqrt(re² + im²)` is within an ulp of NumPy's `hypot`.
-- **Keys and postings.** Exact integer equality, with one documented exception: when
-  two magnitudes tie exactly in real arithmetic, each FFT breaks the tie by its own
-  rounding. Two test signals do this. A lone impulse has a flat spectrum, so the band
-  argmax is a tie, and a 440 Hz tone rounded to float32 repeats exactly every five
-  hops, so the 11-frame local maximum is a tie. `test_divergence_only_at_exact_ties`
-  finds the first divergent stage for every signal and asserts each difference sits on
-  a tie within 1e-12 relative. It does not relax the tolerance for any other signal.
-- **float32 input.** NumPy computes float32 PCM in float32 while native uses float64.
-  On the synthetic benchmark the two agreed on all 128 key arrays and all 96 aligned
-  matches. The parity tests compare against the float64 reference.
+- **float64 PCM** (ingestion). A float32 sample times the float32 taper is exact in
+  float64, so the input to the FFT equals NumPy's bit for bit. Every magnitude is
+  within 1e-13 of the clip's largest (measured 7.1e-16). Bins are ranked by squared
+  magnitude. Keys are identical except where two magnitudes tie exactly in real
+  arithmetic: a lone impulse (flat spectrum) and a 440 Hz tone that repeats exactly
+  every five hops. `TIE = 1e-12` relative.
+- **float32 PCM** (the service). NumPy multiplies by the taper in float32 and SciPy
+  transforms in float32, so native does the same. Magnitudes are rounded like NumPy's
+  complex64 `abs` (hypotf: the float rounding of the double square root); a float32
+  squared magnitude only preselects bins within 2^-16 of the band maximum, so the
+  chosen bin and its value equal NumPy's given the same FFT output. The 3.5% floor is
+  computed in float32, as NumPy 2 does. The remaining difference is FFT rounding:
+  measured at most 3.6e-7 of a frame's largest magnitude (macOS, Linux arm64 and
+  x86-64), so two magnitudes closer than about twice that may order differently.
+  `TIE32 = 1e-6` of the frame's largest magnitude; the spectrum tolerance is 1e-6 of
+  the clip's largest. Of the test signals, impulses and a chord that nearly repeats
+  every five hops (repeats differ by about 2e-7) diverge, each at such a near-tie.
 - **Rejections.** Native raises `ValueError` for more than 2048 frames (as Python does),
-  for non-1-D input and when a frame contains NaN, infinity or an energy overflow.
-  NumPy would return meaningless keys for such frames instead.
+  for non-1-D input and when a frame contains NaN or infinity (float64 also rejects an
+  energy overflow). NumPy would return meaningless keys for such frames instead.
 
 ## Parity method
 
 `tests/test_native.py` runs only when the extension is installed; CI fails if it is
-missing. It checks:
+missing. Each check runs on float64 input against the float64 reference and on
+float32 input against the float32 production path:
 
 1. The taper equals `np.hanning(512).astype("f")` exactly.
-2. The spectrum tolerance above on silence, impulses, 1 kHz and 440 Hz tones, a chord,
+2. The spectrum tolerances above on silence, impulses, 1 kHz and 440 Hz tones, a chord,
    a chirp, loud and near-silent noise, a repeated half-second phrase, clipped noise
    and the longest accepted clip (2048 frames).
-3. Exact key arrays for every signal without a spectral tie, as float64 and float32.
-4. Exact keys on 12 random crops at 10 boundary lengths (0, 1, 511, 512, 513, 671,
-   672, 833, 8000 and 40037 samples), strided views and int16 input.
-5. Identical postings and offsets from `Index.build` and from `Search`.
-6. On the 32-track synthetic catalog plus 8 unrelated, silent, short and reversed
-   queries: identical `aligned_match`, `peak` and `match` for budgets 0, 1, 7, 200 and
-   600, identical `robust_match`, and a fully native `aligned_match` that returns the
-   same track index, offset and votes.
-7. Eight threads sharing one index return the same results as sequential calls.
+3. Exact key arrays for every signal outside `TIED` (float64) and `TIED32` (float32).
+4. For every signal that diverges, the first divergent stage (band argmax, then the
+   temporal maximum or the floor) sits on a tie within `TIE` or `TIE32`, and only the
+   listed signals diverge. No tolerance is relaxed for any other signal.
+5. Exact keys on 12 random crops at 10 boundary lengths (0, 1, 511, 512, 513, 671,
+   672, 833, 8000 and 40037 samples) in both precisions, strided views and int16 input.
+6. Identical postings and offsets from `Index.build` and from `Search`, and an index
+   that borrows its arrays, keeps them alive, converts other dtypes once and rejects
+   unaligned or malformed arrays.
+7. On the 32-track synthetic catalog plus 8 unrelated, silent, short and reversed
+   queries, in both precisions: identical `aligned_match`, `peak` and `match` for
+   budgets 0, 1, 7, 200 and 600, identical `robust_match`, and a fully native
+   `aligned_match` that returns the same track index, offset and votes.
+8. Eight threads sharing one index return the same results as sequential calls.
 
 The native unit tests (`engine/tests/test_engine.cpp`, a small assertion harness)
-cover packing boundaries, frame counts up to 2048, taper symmetry, the FFT against a
-long-double DFT (error below 1e-13 of the peak), SIMD lanes against the scalar
-transform, silence, a bin-centered tone, crops that share interior pairs, index
-ordering, matching, budgets and malformed index rejection. Both suites passed under
+cover packing boundaries, frame counts up to 2048, taper symmetry, both FFTs against
+a long-double DFT (below 1e-13 of the peak for float64, 2e-6 for float32), SIMD lanes
+against the scalar transform, float32 against float64 keys, silence, a bin-centered tone, crops that share interior pairs, index
+ordering, matching, budgets, malformed index rejection, borrowed-index lifetime and
+the radix vote count against a comparison sort (one to 65,535 tracks). Both suites passed under
 AddressSanitizer and UBSan with Apple Clang 21 on macOS (the Python suite with the
 extension built with `-DEARPRINT_SANITIZE=ON -DEARPRINT_PYTHON=ON` and the ASan
 runtime preloaded). CI repeats the native suite under both sanitizers with GCC.
@@ -114,68 +126,77 @@ runtime preloaded). CI repeats the native suite under both sanitizers with GCC.
 ## Benchmark
 
 `python benchmarks/native.py` uses the synthetic catalog from `benchmarks/synthetic.py`:
-32 references of 8 s Gaussian noise (seed 12345) and 96 five-second queries.
+32 references of 8 s Gaussian noise (seed 12345, float32) and 96 five-second queries.
 Each row is the median over items (32 references, 96 queries or 96 pair arrays) of
 each item's median over 5 calls (3 for `robust_match`) after a warm-up. Index build
-and the threaded row are medians of 5 calls. Single thread unless stated.
+and the threaded row are medians of 5 calls. Single thread unless stated. "Before"
+is the float64 engine with `std::sort` voting, measured in the same session.
 
 **Apple M2 (8 cores), macOS 27.2, Apple Clang 21, Python 3.14.7, NumPy 2.6.0,
-SciPy 1.18.1.** Median of three benchmark runs, with the speedup range.
+SciPy 1.18.1.** Median of three runs, with the speedup range.
 
-| Operation | Python ms | Native ms | Speedup |
-|---|---:|---:|---:|
-| Fingerprint one 8 s reference | 0.507 | 0.423 | 1.20x (1.19–1.21) |
-| Fingerprint one 5 s query | 0.330 | 0.257 | 1.29x (1.28–1.29) |
-| Vote one query (`peak`, budget 600) | 0.037 | 0.005 | 6.84x (6.40–6.88) |
-| `aligned_match`, two frame origins | 0.746 | 0.536 | 1.39x (1.37–1.41) |
-| `robust_match` (`NativeSearch`) | 0.802 | 0.640 | 1.25x (1.22–1.26) |
-| Build index from SQLite, 32 references | 27.623 | 3.270 | 8.65x (8.20–8.75) |
-| Fingerprint 512 clips, 4 threads | 106.593 | 46.555 | 2.29x (2.14–2.33) |
+| Operation | Python ms | Before ms | Native ms | Speedup |
+|---|---:|---:|---:|---:|
+| Fingerprint one 8 s reference | 0.508 | 0.420 | 0.311 | 1.63x (1.62–1.63) |
+| Fingerprint one 5 s query | 0.330 | 0.257 | 0.193 | 1.71x (1.69–1.71) |
+| Vote one query (`peak`, budget 600) | 0.037 | 0.005 | 0.006 | 6.54x (6.50–6.55) |
+| `aligned_match`, two frame origins | 0.738 | 0.534 | 0.398 | 1.86x (1.85–1.86) |
+| `robust_match` (`NativeSearch`) | 0.799 | 0.645 | 0.502 | 1.60x (1.59–1.60) |
+| Build index from SQLite, 32 references | 26.299 | 2.998 | 3.744 | 7.02x (6.71–7.17) |
+| Fingerprint 512 clips, 4 threads | 107.244 | 46.548 | 33.236 | 3.24x (3.23–3.26) |
 
 **Same M2, Linux aarch64 Docker container (`python:3.12-slim`), GCC 14.2,
-Python 3.12.16, NumPy 2.6.0.** One run.
+Python 3.12.16, NumPy 2.6.0, SciPy 1.18.1.** One run each.
 
-| Operation | Python ms | Native ms | Speedup |
-|---|---:|---:|---:|
-| Fingerprint one 8 s reference | 0.401 | 0.436 | 0.92x |
-| Fingerprint one 5 s query | 0.249 | 0.270 | 0.92x |
-| Vote one query (`peak`, budget 600) | 0.043 | 0.008 | 5.37x |
-| `aligned_match`, two frame origins | 0.595 | 0.557 | 1.07x |
-| `robust_match` (`NativeSearch`) | 0.666 | 0.673 | 0.99x |
-| Build index from SQLite, 32 references | 25.682 | 3.706 | 6.93x |
-| Fingerprint 512 clips, 4 threads | 217.554 | 48.257 | 4.51x |
+| Operation | Python ms | Before ms | Native ms | Speedup |
+|---|---:|---:|---:|---:|
+| Fingerprint one 8 s reference | 0.380 | 0.435 | 0.315 | 1.21x |
+| Fingerprint one 5 s query | 0.247 | 0.269 | 0.194 | 1.27x |
+| Vote one query (`peak`, budget 600) | 0.043 | 0.008 | 0.008 | 5.26x |
+| `aligned_match`, two frame origins | 0.591 | 0.556 | 0.405 | 1.46x |
+| `robust_match` (`NativeSearch`) | 0.662 | 0.677 | 0.520 | 1.27x |
+| Build index from SQLite, 32 references | 26.548 | 3.883 | 5.712 | 4.65x |
+| Fingerprint 512 clips, 4 threads | 216.609 | 47.783 | 35.213 | 6.15x |
+
+**Full 24,982-track index (130 M postings), the ten FMA clips as decoded float32,
+median over clips of 5 calls.** A query selects up to 600 pairs and casts about 96,000
+votes, so on the real catalog voting, not the FFT, dominates.
+
+| Stage (ms) | macOS NumPy | macOS before | macOS native | Container NumPy | Container native |
+|---|---:|---:|---:|---:|---:|
+| Fingerprint 5 s | 0.326 | 0.251 | 0.188 | 0.241 | 0.191 |
+| Vote (`peak`) | 1.434 | 1.890 | 0.364 | 1.2–2.0 | 0.386 |
+| `aligned_match` | 3.464 | 4.225 | 1.096 | 2.8–4.2 | 1.137 |
 
 Reading the numbers:
 
-- Single-thread fingerprinting gains little: 1.2-1.3x with Clang on macOS, and it is
-  slightly slower than NumPy (0.92x) with GCC on Linux. SciPy's pocketfft runs
-  float32 input in float32 with SIMD across rows, while the native FFT computes in
-  float64 to match the reference. The FFT is more than half of native fingerprinting
-  time. A float32 FFT would be faster but would move the tie tolerance from about
-  1e-16 to 1e-7 relative, so it is not used.
-- Voting and index construction gain most: native code replaces NumPy's repeat,
-  gather and sort with a counting sort by key and one pass over each posting range.
-- The extension releases the GIL for all native work, so a thread pool scales with
-  cores. The NumPy path holds the GIL between its many short array operations.
+- The float32 FFT makes single-thread fingerprinting faster than SciPy on both
+  platforms; the float64 port was 0.87–0.92x under GCC.
+- The old vote sorted ~96k tokens with `std::sort`, slower than NumPy's SIMD sort.
+  An LSD radix sort (three 10-bit passes for this catalog, comparison sort below 4096
+  votes) cut the vote 5x. Its histogram lives on the stack: as thread-local storage in
+  the GCC-built extension it made the sort 2.6x slower (0.82 vs 0.31 ms).
+- Synthetic index build got slower (64-bit offsets, the layout NumPy keeps, so the
+  engine can borrow it); the service builds its index through `Search` and borrows it.
 - Agreement in every run: 128/128 key arrays and 96/96 aligned matches on the float32
-  production path.
+  production path, and 10/10 keys and aligned matches on the real clips.
 
 ## Container check (January 2027)
 
-The backend image compiles the engine in a separate build stage and installs
-the wheel. `EARPRINT_NATIVE` defaults to 0. Two containers ran on an Apple M2
-under Docker (linux/arm64, GCC) against the full 24,982-track index. Ten
-5-second FMA excerpts were each sent three times to `/recognize`.
+The backend image compiles the engine in a separate build stage, installs the wheel
+and sets `EARPRINT_NATIVE=1`. Two containers (`EARPRINT_NATIVE=0` and `=1`) ran on an
+Apple M2 under Docker (linux/arm64, GCC 14.2) against the full 24,982-track index.
+Ten 5-second FMA excerpts were each sent three times to `/recognize`; warm is the
+median `match_ms` of the second and third passes. Memory is the server process's
+RSS after the 30 requests (`docker stats` also counts page cache and varied by up to
+200 MiB between runs for either container). Two sessions with fresh containers.
 
-| Container | Correct | Median warm match | Memory after startup |
+| Container | Correct | Median warm match | RSS after requests |
 |---|---:|---:|---:|
-| NumPy (`EARPRINT_NATIVE=0`) | 10/10 | 4.3 ms | 608 MiB |
-| Native (`EARPRINT_NATIVE=1`) | 10/10 | 8.3 ms | 1.24 GiB |
+| Before: NumPy | 10/10 | 4.9 ms | 568 MiB (docker stats at startup) |
+| Before: native (float64, copied postings) | 10/10 | 9.0 ms | 1.05 GiB (docker stats at startup) |
+| NumPy (`EARPRINT_NATIVE=0`) | 10/10 | 4.5 / 3.9 ms | 621 / 618 MB |
+| Native (`EARPRINT_NATIVE=1`) | 10/10 | 2.5 / 2.0 ms | 614 / 645 MB |
 
-Apart from timing, the responses were identical. On macOS with Clang, the same
-index gave 80/80 identical `aligned_match` results and a median of 5.1 ms
-against 17.4 ms for NumPy. The Linux slowdown matches the single-thread
-fingerprinting result above: the float64 port loses to SciPy's float32 SIMD
-FFT. The native index also keeps its own copy of the postings. A float32 FFT
-and a shared posting buffer are the obvious next steps before the engine
-becomes the container default.
+In every session all 30 responses were identical apart from `match_ms`. Peak RSS
+during startup is about 1.65 GB for both, from building `Search` out of SQLite.

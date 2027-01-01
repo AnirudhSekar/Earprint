@@ -1,6 +1,8 @@
 #include "earprint/index.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -10,10 +12,61 @@
 
 namespace earprint {
 
-Index::Index(std::vector<std::int32_t> postings, std::vector<std::uint32_t> offsets)
-    : postings_(std::move(postings)), offsets_(std::move(offsets)) {
+namespace {
+
+// Votes per query reach about 10^5 on the full catalog, so a comparison sort
+// dominates matching. Tokens are non-negative and below 2^31: an LSD radix sort
+// takes at most three counting passes, fewer for a small catalog. Buffers are
+// reused per thread so a warm query allocates nothing here. Below a few
+// thousand votes (small catalogs) a comparison sort is cheaper.
+constexpr std::size_t kRadixMinimum = 4096;
+constexpr int kDigitBits = 11;
+
+constexpr int kMaxPasses = (31 + kDigitBits - 1) / kDigitBits;  // tokens are below 2^31
+
+struct Scratch {
+    std::vector<std::int32_t> votes;
+    std::vector<std::int32_t> spare;
+};
+
+void radix_sort(std::vector<std::int32_t>& values, std::vector<std::int32_t>& spare,
+                std::int32_t largest) {
+    if (values.size() < kRadixMinimum) {
+        std::sort(values.begin(), values.end());
+        return;
+    }
+    const int bits = std::max(1, static_cast<int>(std::bit_width(static_cast<std::uint32_t>(largest))));
+    const int passes = (bits + kDigitBits - 1) / kDigitBits;
+    const int digit = (bits + passes - 1) / passes;
+    const std::uint32_t mask = (std::uint32_t{1} << digit) - 1;
+    // On the stack, not in thread-local storage: in the shared library GCC's
+    // code for a thread-local histogram ran the sort 2.6x slower.
+    std::array<std::array<std::uint32_t, (1 << kDigitBits) + 1>, kMaxPasses> counts;
+    for (int p = 0; p < passes; ++p) std::fill_n(counts[p].begin(), mask + 2, 0u);
+    for (const std::int32_t v : values) {
+        const auto u = static_cast<std::uint32_t>(v);
+        for (int p = 0; p < passes; ++p) ++counts[p][((u >> (p * digit)) & mask) + 1];
+    }
+    spare.resize(values.size());
+    for (int p = 0; p < passes; ++p) {
+        auto& start = counts[p];
+        for (std::uint32_t d = 1; d <= mask + 1; ++d) start[d] += start[d - 1];
+        const int shift = p * digit;
+        for (const std::int32_t v : values) {
+            spare[start[(static_cast<std::uint32_t>(v) >> shift) & mask]++] = v;
+        }
+        values.swap(spare);
+    }
+}
+
+}  // namespace
+
+Index::Index(std::span<const std::int32_t> postings, std::span<const std::int64_t> offsets,
+             std::shared_ptr<const void> owner)
+    : postings_(postings), offsets_(offsets), owner_(std::move(owner)) {
     if (offsets_.size() != kKeys + 1) throw std::invalid_argument("Expected 2^21 + 1 offsets");
-    if (offsets_.front() != 0 || offsets_.back() != postings_.size()) {
+    if (offsets_.front() != 0 ||
+        offsets_.back() != static_cast<std::int64_t>(postings_.size())) {
         throw std::invalid_argument("Offsets must span the posting list");
     }
     if (!std::is_sorted(offsets_.begin(), offsets_.end())) {
@@ -23,6 +76,22 @@ Index::Index(std::vector<std::int32_t> postings, std::vector<std::uint32_t> offs
         // A 16-bit track and 12-bit frame slot. Frames themselves use 11 bits.
         if (value < 0 || (value & 4095) > 2047) throw std::invalid_argument("Malformed posting");
     }
+}
+
+struct Index::Storage {
+    std::vector<std::int32_t> postings;
+    std::vector<std::int64_t> offsets;
+};
+
+Index::Index(const std::shared_ptr<const Storage>& storage)
+    : Index(storage->postings, storage->offsets, storage) {}
+
+Index::Index(std::vector<std::int32_t> postings, std::vector<std::int64_t> offsets)
+    : Index(std::make_shared<const Storage>(Storage{std::move(postings), std::move(offsets)})) {}
+
+Index Index::borrow(std::span<const std::int32_t> postings, std::span<const std::int64_t> offsets,
+                    std::shared_ptr<const void> owner) {
+    return Index(postings, offsets, std::move(owner));
 }
 
 Index Index::build(std::span<const std::span<const std::uint32_t>> tracks) {
@@ -36,11 +105,12 @@ Index Index::build(std::span<const std::span<const std::uint32_t>> tracks) {
     }
     // Counting sort by key. Scattering tracks in catalog order leaves each key's
     // run ordered by track; only frames within a track may need sorting.
-    std::vector<std::uint32_t> offsets(kKeys + 1, 0);
+    std::vector<std::int64_t> offsets(kKeys + 1, 0);
     for (const auto& pairs : tracks) {
         for (const std::uint32_t p : pairs) ++offsets[key_of(p) + 1];
     }
     for (std::size_t k = 0; k < kKeys; ++k) offsets[k + 1] += offsets[k];
+    // Positions fit 32 bits (checked above), which halves the cursor table.
     std::vector<std::uint32_t> cursor(offsets.begin(), offsets.end() - 1);
     std::vector<std::int32_t> postings(total);
     for (std::size_t track = 0; track < tracks.size(); ++track) {
@@ -84,19 +154,29 @@ std::optional<Vote> Index::peak(std::span<const std::uint32_t> pairs, std::int64
     std::size_t total = 0;
     for (const std::uint32_t i : use) {
         const std::uint32_t key = key_of(pairs[i]);
-        total += offsets_[key + 1] - offsets_[key];
+        total += static_cast<std::size_t>(offsets_[key + 1] - offsets_[key]);
     }
-    std::vector<std::int32_t> votes;
-    votes.reserve(total);
+    // Resolve the thread-local buffers once: GCC otherwise calls the TLS
+    // wrapper on every access inside the loops below.
+    thread_local Scratch scratch;
+    std::vector<std::int32_t>& votes = scratch.votes;
+    std::vector<std::int32_t>& spare = scratch.spare;
+    votes.resize(total);
+    std::int32_t largest = 0;
+    std::size_t n = 0;
     for (const std::uint32_t i : use) {
         const std::uint32_t key = key_of(pairs[i]);
         // Bias signed offsets by 2048 so subtraction cannot borrow a track bit.
         const std::int32_t bias = 2048 - static_cast<std::int32_t>(frame_of(pairs[i]));
-        for (std::uint32_t p = offsets_[key]; p < offsets_[key + 1]; ++p) {
-            votes.push_back(postings_[p] + bias);
+        const auto first = static_cast<std::size_t>(offsets_[key]);
+        const auto last = static_cast<std::size_t>(offsets_[key + 1]);
+        for (std::size_t p = first; p < last; ++p) {
+            const std::int32_t v = postings_[p] + bias;
+            largest = std::max(largest, v);
+            votes[n++] = v;
         }
     }
-    std::sort(votes.begin(), votes.end());
+    radix_sort(votes, spare, largest);
     // Longest run; the first (smallest token) wins ties, like argmax.
     std::int32_t token = votes[0];
     std::size_t best = 0;

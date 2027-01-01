@@ -1,7 +1,10 @@
 """Differential tests: the optional C++ engine against the NumPy reference.
 
-Skipped unless the extension is installed (pip install ./engine). Keys, postings
-and match results must be identical; only the spectrum carries a tolerance.
+Skipped unless the extension is installed (pip install ./engine). Both sides
+compute in the precision of the input: float64 PCM in float64 and float32 PCM
+(what the service decodes) in float32. Keys, postings and match results must be
+identical; only the spectrum carries a tolerance, and keys may differ only
+where two magnitudes tie within that tolerance.
 """
 
 import os
@@ -36,6 +39,15 @@ TIE = 1e-12  # relative gap treated as a rounding-order tie
 # A lone impulse has a flat spectrum, and 440 Hz repeats exactly every five hops
 # once rounded to float32. Both tie exactly, so either FFT may break the tie.
 TIED = {"impulses", "tone_440"}
+# Single precision. Both FFTs round each bin to float32 with an error that scales
+# with the frame, not the bin: measured at most 3.6e-7 of the frame's largest
+# magnitude (the longest clip), so two magnitudes closer than twice that can
+# order either way. TIE32 allows 1e-6 of the frame's largest magnitude.
+SPECTRUM_TOLERANCE32 = 1e-6  # relative to the clip's largest magnitude
+TIE32 = 1e-6  # gap relative to the frame's largest magnitude
+# The impulses and the 440 Hz tone still tie exactly; the chord nearly repeats every
+# five hops, and in float32 the repeats differ by about 2e-7 of the frame.
+TIED32 = {"impulses", "tone_440", "chords"}
 
 
 def python_spectrum(x: np.ndarray) -> np.ndarray:
@@ -51,10 +63,17 @@ def band_peaks(power: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def first_divergence(case: unittest.TestCase, x: np.ndarray) -> bool:
-    """Return whether keys differ, asserting each difference starts at a tie."""
+    """Return whether keys differ, asserting each difference starts at a tie.
+
+    float64 input must tie within TIE of the values themselves. float32 input
+    must tie within TIE32 of the frame's largest magnitude, the scale of the
+    FFT's rounding error.
+    """
     if np.array_equal(native.landmarks(x), reference(x)):
         return False
-    ours, theirs = ext.spectrum(x), python_spectrum(x)
+    single = x.dtype == np.float32
+    ours, theirs = ext.spectrum(x), python_spectrum(x).astype(float)
+    frame = theirs.max(axis=1)
     bins, peaks = band_peaks(theirs)
     our_bins, _ = band_peaks(ours)
     rows, cols = np.nonzero(bins != our_bins)
@@ -62,24 +81,29 @@ def first_divergence(case: unittest.TestCase, x: np.ndarray) -> bool:
         # Stage 1: band argmax. Our choice must tie the reference maximum.
         chosen = theirs[rows, our_bins[rows, cols]]
         best = peaks[rows, cols]
-        case.assertTrue(np.all(best - chosen <= TIE * best), "argmax differs without a tie")
+        slack = TIE32 * frame[rows] if single else TIE * best
+        case.assertTrue(np.all(best - chosen <= slack), "argmax differs without a tie")
         return True
     # Stage 2: temporal local maxima and the 3.5% floor, on identical bins.
+    dtype = np.float32 if single else np.float64
     our_peaks = np.take_along_axis(ours, bins, 1)
     masks = []
-    for p in (peaks, our_peaks):
+    for p in (peaks.astype(dtype), our_peaks.astype(dtype)):
         local = maximum_filter1d(p, 11, axis=0)
         masks.append((p == local) & (p > p.max(axis=1, keepdims=True) * 0.035))
     rows, cols = np.nonzero(masks[0] != masks[1])
     case.assertTrue(len(rows), "keys differ after identical peaks")
     floor = peaks.max(axis=1) * 0.035
     for t, b in zip(rows, cols):
-        window = peaks[max(0, t - 5) : t + 6, b]
+        span = slice(max(0, t - 5), t + 6)
+        window = peaks[span, b]
         top = window.max()
+        slack = TIE32 * frame[span].max() if single else TIE * top
         # Either the frame ties another frame for the window maximum ...
-        tied = peaks[t, b] >= top * (1 - TIE) and np.sum(window >= top * (1 - TIE)) >= 2
+        tied = peaks[t, b] >= top - slack and np.sum(window >= top - slack) >= 2
         # ... or it sits on the 3.5% floor.
-        on_floor = abs(peaks[t, b] - floor[t]) <= TIE * floor[t]
+        near = TIE32 * frame[t] if single else TIE * floor[t]
+        on_floor = abs(peaks[t, b] - floor[t]) <= near
         case.assertTrue(tied or on_floor, f"peak mask differs without a tie at {t},{b}")
     return True
 
@@ -125,34 +149,36 @@ class NativeParityTests(unittest.TestCase):
 
     def test_spectrum_within_tolerance(self):
         for name, x in signals().items():
-            power = python_spectrum(x)
-            ours = ext.spectrum(x)
-            self.assertEqual(ours.shape, power.shape, name)
-            # Both sides are float64; a different FFT only reorders rounding.
-            # Measured worst case is below 1e-15 of the clip's largest magnitude.
-            scale = max(power.max(), 1e-300)
-            self.assertLessEqual(np.abs(ours - power).max(), SPECTRUM_TOLERANCE * scale, name)
+            for pcm, tolerance in ((x, SPECTRUM_TOLERANCE), (x.astype("f"), SPECTRUM_TOLERANCE32)):
+                with self.subTest(name, dtype=pcm.dtype):
+                    power = python_spectrum(pcm).astype(float)
+                    ours = ext.spectrum(pcm)
+                    self.assertEqual(ours.shape, power.shape)
+                    # Same precision on both sides; a different FFT only
+                    # reorders rounding. Measured worst cases: 7.1e-16 (float64)
+                    # and 2.6e-7 (float32) of the clip's largest magnitude.
+                    scale = max(power.max(), 1e-300)
+                    self.assertLessEqual(np.abs(ours - power).max(), tolerance * scale)
 
     def test_keys_identical_without_spectral_ties(self):
         for name, x in signals().items():
-            if name in TIED:
-                continue
-            for pcm in (x, x.astype(np.float32)):
+            for pcm, tied in ((x, TIED), (x.astype(np.float32), TIED32)):
+                if name in tied:
+                    continue
                 with self.subTest(name, dtype=pcm.dtype):
-                    # float32 PCM is exact in float64, so the float64 reference applies.
-                    np.testing.assert_array_equal(
-                        native.landmarks(pcm), reference(pcm.astype(float))
-                    )
+                    np.testing.assert_array_equal(native.landmarks(pcm), reference(pcm))
 
-    def test_divergence_only_at_exact_ties(self):
+    def test_divergence_only_at_ties(self):
         """Degenerate signals tie in exact arithmetic. Check the first divergent stage."""
-        diverged = set()
-        for name, x in signals().items():
-            for pcm in (x, x.astype(np.float32).astype(float)):
-                with self.subTest(name, exact=pcm is x):
-                    if first_divergence(self, pcm):
-                        diverged.add(name)
-        self.assertLessEqual(diverged, TIED)
+        for dtype, tied in ((np.float64, TIED), (np.float32, TIED32)):
+            diverged = set()
+            for name, x in signals().items():
+                for pcm in (x, x.astype(np.float32)):
+                    pcm = pcm.astype(dtype)
+                    with self.subTest(name, dtype=dtype, exact=pcm is x):
+                        if first_divergence(self, pcm):
+                            diverged.add(name)
+            self.assertLessEqual(diverged, tied)
 
     def test_arbitrary_crops_and_boundary_lengths(self):
         rng = np.random.default_rng(7)
@@ -161,12 +187,14 @@ class NativeParityTests(unittest.TestCase):
         for start in rng.integers(0, 4 * RATE, 12):
             for length in lengths:
                 crop = source[start : start + length]
-                np.testing.assert_array_equal(
-                    native.landmarks(crop), reference(crop.astype(float)), f"{start}+{length}"
-                )
+                for pcm in (crop, crop.astype(float)):
+                    np.testing.assert_array_equal(
+                        native.landmarks(pcm), reference(pcm), f"{start}+{length} {pcm.dtype}"
+                    )
         strided = source[::2]
-        np.testing.assert_array_equal(native.landmarks(strided), reference(strided.astype(float)))
+        np.testing.assert_array_equal(native.landmarks(strided), reference(strided))
         ints = (source * 3000).astype(np.int16)
+        # Integer PCM is promoted to float64 on both paths.
         np.testing.assert_array_equal(native.landmarks(ints), reference(ints.astype(float)))
 
     def test_rejections(self):
@@ -187,6 +215,26 @@ class NativeParityTests(unittest.TestCase):
         np.testing.assert_array_equal(built.offsets, search.offsets)
         adopted = native.NativeSearch.from_search(search).engine
         np.testing.assert_array_equal(adopted.postings, search.postings)
+        np.testing.assert_array_equal(adopted.offsets, search.offsets)
+
+    def test_index_borrows_numpy_arrays(self):
+        postings = np.array([(3 << 12) | 7, (1 << 12) | 2], np.int32)
+        offsets = np.zeros(2**21 + 1, np.int64)
+        offsets[5:] = 1
+        offsets[9:] = 2
+        engine = ext.Index(postings, offsets)
+        del postings, offsets  # the index keeps its own references
+        vote = engine.peak(np.array([(4 << 11) | 7], np.uint32), 600)
+        self.assertEqual(vote, (3, 3 << 12 | 2048, 1, 1))
+        # Arrays of another dtype are converted once, then borrowed.
+        engine = ext.Index(np.array([0], np.int64), np.r_[0, np.ones(2**21, np.int32)])
+        self.assertEqual(engine.postings.tolist(), [0])
+        with self.assertRaises(ValueError):
+            ext.Index(np.array([4095], np.int32), np.r_[0, np.ones(2**21, np.int64)])
+        unaligned = np.zeros(8 * (2**21 + 1) + 1, np.uint8)[1:].view(np.int64)
+        unaligned[1:] = 1
+        with self.assertRaisesRegex(ValueError, "aligned"):
+            ext.Index(np.array([0], np.int32), unaligned)
 
     def test_matches_identical_on_synthetic_catalog(self):
         rng = np.random.default_rng(12345)
@@ -197,21 +245,24 @@ class NativeParityTests(unittest.TestCase):
         queries += [rng.normal(0, 0.1, 5 * RATE).astype("f") for _ in range(8)]
         queries += [np.zeros(5 * RATE, "f"), refs[5, :600], refs[9, ::-1].copy()]
         for q in queries:
-            q64 = q.astype(float)
-            self.assertEqual(aligned_match(fast, q), aligned_match(search, q64))
-            for budget in (0, 1, 7, 200, 600):
-                pairs = reference(q.astype(float))
-                self.assertEqual(fast.peak(pairs, budget=budget), search.peak(pairs, budget=budget))
+            # float32 is the service's path; float64 is the ingestion path.
+            for pcm in (q, q.astype(float)):
+                self.assertEqual(aligned_match(fast, pcm), aligned_match(search, pcm))
+                for budget in (0, 1, 7, 200, 600):
+                    pairs = reference(pcm)
+                    self.assertEqual(
+                        fast.peak(pairs, budget=budget), search.peak(pairs, budget=budget)
+                    )
+                    self.assertEqual(
+                        fast.match(pcm, budget=budget, min_votes=1),
+                        search.match(pcm, budget=budget, min_votes=1),
+                    )
                 self.assertEqual(
-                    fast.match(q, budget=budget, min_votes=1),
-                    search.match(q64, budget=budget, min_votes=1),
+                    fast.engine.aligned_match(native.pcm(pcm)),
+                    _indexed(search, aligned_match(search, pcm)),
                 )
-            self.assertEqual(
-                fast.engine.aligned_match(native.pcm(q)),
-                _indexed(search, aligned_match(search, q64)),
-            )
         for q in queries[::9]:
-            self.assertEqual(robust_match(fast, q), robust_match(search, q.astype(float)))
+            self.assertEqual(robust_match(fast, q), robust_match(search, q))
 
     def test_concurrent_matches_do_not_interfere(self):
         rng = np.random.default_rng(99)

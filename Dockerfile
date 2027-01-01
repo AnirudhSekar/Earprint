@@ -12,10 +12,11 @@ COPY src/earprint src/earprint
 COPY --from=native /wheels /wheels
 RUN pip install --no-cache-dir . /wheels/*.whl && rm -rf /wheels \
   && python -c "import earprint_native"
-# Opt-in. In a Linux container on an Apple M2 the native path returned identical
-# responses but took 8.3 ms vs 4.3 ms median per warm match and twice the memory
-# (1.24 GiB vs 608 MiB), so NumPy stays the default. Set to 1 to compare.
-ENV EARPRINT_NATIVE=0
+# On by default. In this container on an Apple M2, against the 24,982-track index,
+# the native path returned identical responses to NumPy in a median 2.0-2.5 ms per
+# warm match vs 3.9-4.5 ms, with the same memory (~610 MB RSS; it borrows NumPy's
+# posting list). Set to 0 for the NumPy reference path. See docs/native-engine.md.
+ENV EARPRINT_NATIVE=1
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn","earprint.api:container_app","--factory","--host","0.0.0.0","--port","8000"]

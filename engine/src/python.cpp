@@ -5,6 +5,9 @@
 #include <pybind11/stl.h>
 
 #include <cstring>
+#include <memory>
+#include <string>
+#include <utility>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -44,10 +47,35 @@ auto with_pcm(const py::array& audio, Fn&& fn) {
 }
 
 template <typename T>
-py::array_t<T> to_numpy(const std::vector<T>& values) {
+py::array_t<T> to_numpy(std::span<const T> values) {
     py::array_t<T> out(static_cast<py::ssize_t>(values.size()));
     if (!values.empty()) std::memcpy(out.mutable_data(), values.data(), values.size() * sizeof(T));
     return out;
+}
+
+template <typename T>
+py::array_t<T> to_numpy(const std::vector<T>& values) {
+    return to_numpy(std::span<const T>(values));
+}
+
+// Keeps NumPy arrays alive for a borrowed index. The last copy of an index can
+// be released from any thread, so the deleter takes the GIL.
+std::shared_ptr<const void> keep_alive(py::object a, py::object b) {
+    auto* held = new std::pair<py::object, py::object>(std::move(a), std::move(b));
+    return std::shared_ptr<const void>(held, [](const void* p) {
+        py::gil_scoped_acquire gil;
+        delete static_cast<const std::pair<py::object, py::object>*>(p);
+    });
+}
+
+template <typename T>
+std::span<const T> aligned_span(const py::array_t<T, py::array::c_style | py::array::forcecast>& a,
+                                const char* name) {
+    if (a.ndim() != 1) throw py::value_error(std::string(name) + " must be 1-D");
+    if (!(a.flags() & py::detail::npy_api::NPY_ARRAY_ALIGNED_)) {
+        throw py::value_error(std::string(name) + " must be aligned");
+    }
+    return {a.data(), static_cast<std::size_t>(a.size())};
 }
 
 py::object hit_tuple(const std::optional<Hit>& hit) {
@@ -89,19 +117,29 @@ PYBIND11_MODULE(earprint_native, m) {
         py::arg("audio"), "Packed uint32 pairs, identical to fingerprinting.landmarks.");
 
     py::class_<Index>(m, "Index")
-        .def(py::init([](const py::array_t<std::int32_t, py::array::c_style>& postings,
-                         const py::array_t<std::int64_t, py::array::c_style>& offsets) {
-                 std::vector<std::int32_t> p(postings.data(), postings.data() + postings.size());
-                 std::vector<std::uint32_t> o(static_cast<std::size_t>(offsets.size()));
-                 const std::int64_t* raw = offsets.data();
-                 for (std::size_t i = 0; i < o.size(); ++i) {
-                     if (raw[i] < 0 || raw[i] > static_cast<std::int64_t>(UINT32_MAX)) {
-                         throw py::value_error("Offset outside 32-bit range");
+        .def(py::init([](const py::array_t<std::int32_t, py::array::c_style | py::array::forcecast>&
+                                 postings,
+                             const py::array_t<std::int64_t, py::array::c_style | py::array::forcecast>&
+                                 offsets) {
+                 // Borrow the arrays (converted first only if their dtype or
+                 // layout differs) instead of copying the posting list. The
+                 // index holds references, so the arrays outlive it; callers
+                 // must not modify them.
+                 const auto p = aligned_span(postings, "postings");
+                 const auto o = aligned_span(offsets, "offsets");
+                 auto owner = keep_alive(postings, offsets);
+                 std::optional<Index> index;
+                 std::string error;
+                 {
+                     py::gil_scoped_release release;
+                     try {
+                         index.emplace(Index::borrow(p, o, owner));
+                     } catch (const std::invalid_argument& e) {
+                         error = e.what();
                      }
-                     o[i] = static_cast<std::uint32_t>(raw[i]);
                  }
-                 py::gil_scoped_release release;
-                 return Index(std::move(p), std::move(o));
+                 if (!index) throw py::value_error(error);
+                 return std::move(*index);
              }),
              py::arg("postings"), py::arg("offsets"))
         .def_static(
@@ -120,8 +158,7 @@ PYBIND11_MODULE(earprint_native, m) {
         .def_property_readonly("postings", [](const Index& i) { return to_numpy(i.postings()); })
         .def_property_readonly("offsets",
                                [](const Index& i) {
-                                   const auto& o = i.offsets();
-                                   return to_numpy(std::vector<std::int64_t>(o.begin(), o.end()));
+                                   return to_numpy(i.offsets());
                                })
         .def(
             "peak",
