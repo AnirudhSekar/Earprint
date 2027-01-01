@@ -53,7 +53,7 @@ flowchart LR
 | Held-out rejection | 500 recordings removed from the index, then queried | `reports/bench-25000.json` |
 | Room simulation | 5 s clips, 180–3,200 Hz band-pass with four reflections, then 10 dB noise, then 0.1% drift. Validation tracks disjoint from the 1,500 tuning tracks | `reports/listener.md`, `reports/room-90210-600-1500.json` |
 | Fixed vs adaptive | Same clips for both rules. Final split of 200 known and 100 held-out recordings | [acoustics.md](acoustics.md), `reports/acoustics-1350.json` |
-| Browser replay | 100 recordings under four conditions (400 queries) | [phase9.md](phase9.md), `reports/p12/replay.log` |
+| Browser replay | 100 recordings under four conditions (400 queries) | [phase9.md](phase9.md), `reports/p12/confirm.log` |
 | Singing | Ten-second windows, source recording excluded from fingerprints and melody. A YAMNet score screens windows for singing | [benchmarks/singing/README.md](../benchmarks/singing/README.md) |
 | Portable check | Synthetic noise references in CI. Fails on a wrong ID or an offset error over 21 ms | [benchmarks/README.md](../benchmarks/README.md) |
 
