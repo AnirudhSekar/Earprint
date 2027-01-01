@@ -20,3 +20,5 @@ web/node_modules/
 web/test-results/
 web/playwright-report/
 src/earprint/static/
+
+engine/build*/
