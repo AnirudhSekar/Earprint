@@ -14,7 +14,7 @@ Terraform in `infra/aws` defines everything:
 - **S3:** a private, encrypted, versioned index bucket. Old versions expire after 7 days.
 - **ECR:** an image registry with a scan on push that keeps the two newest images.
 - **Lambda:** a function with a public function URL. CORS allows only the Vercel origin.
-- **IAM:** the Lambda role can read only the index prefix in S3. A GitHub deploy role is limited to `repo:AnirudhSekar/Earprint:ref:refs/heads/main` and can only push to this repository and update this function.
+- **IAM:** the Lambda role can read only the index prefix in S3. A GitHub deploy role is limited to GitHub's immutable subject for this repository on `main` and can only push to this repository and update this function.
 - **CloudWatch:** a log group with 14-day retention, plus alarms on errors and p95 duration.
 - **AWS Budgets:** an optional alert, enabled by setting `budget_email`.
 
