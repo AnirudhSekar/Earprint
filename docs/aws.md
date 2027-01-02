@@ -3,23 +3,53 @@
 The recognition API runs serverlessly on AWS Lambda in us-east-2. The hosted
 web app on Vercel is unchanged and still matches audio in the browser.
 
+Public endpoint: `https://1dh9vnvbhe.execute-api.us-east-2.amazonaws.com`. Only
+`GET /health` and `POST /recognize` are routed.
+
 ```
-Client ──HTTPS──▶ Lambda function URL ──▶ Lambda (arm64 container image from ECR, 1 GB)
-                                              │ cold start: verified index release from private S3 into /tmp
-GitHub Actions ──OIDC──▶ build, push to ECR ──▶ update Lambda ──▶ smoke-test /health
+Client ──HTTPS──▶ API Gateway HTTP API (2 req/s, burst 3) ──▶ Lambda alias "live"
+                                                                 │ arm64 image from ECR, 2 GB
+                                 cold start: verified index release from private S3 into /tmp
+GitHub Actions ──OIDC──▶ push image ▶ publish version ▶ smoke-test that version ▶ move "live"
+Terraform state: private, versioned S3 bucket with lock files
 ```
 
 Terraform in `infra/aws` defines everything:
 
+- **API Gateway:** an HTTP API with stage throttling, CORS limited to the Vercel origin, and a JSON access log that records no client IPs.
 - **S3:** a private, encrypted, versioned index bucket. Old versions expire after 7 days.
-- **ECR:** an image registry with a scan on push that keeps the two newest images.
-- **Lambda:** a function with a public function URL. CORS allows only the Vercel origin.
-- **IAM:** the Lambda role can read only the index prefix in S3. A GitHub deploy role is limited to GitHub's immutable subject for this repository on `main` and can only push to this repository and update this function.
-- **CloudWatch:** a log group with 14-day retention, plus alarms on errors and p95 duration.
+- **ECR:** an image registry that keeps the three newest images as rollback targets.
+- **Lambda:** a function with a `live` alias. The public function URL was removed, so API Gateway is the only way in.
+- **IAM:** the Lambda role can only read `index/*`. The GitHub deploy role is limited to GitHub's immutable subject for this repository on `main`. It can push this image, publish and invoke versions of this function, move its alias, and read the smoke clip. It cannot delete the function.
+- **CloudWatch:** 14-day logs, plus alarms on Lambda errors, p95 duration and API 5xx.
 - **AWS Budgets:** an optional alert, enabled by setting `budget_email`.
 
 There is no load balancer, NAT gateway or always-on server. The organization's
 service control policy only allows these services in us-east-2.
+
+## Deploys and rollback
+
+Each merge to `main` that touches the image does the following:
+
+1. Builds and pushes the image, updates `$LATEST`, and publishes a numbered version.
+2. Runs `scripts/smoke_lambda.py` against that version directly. It sends `/health` and a known clip to `/recognize` and requires the expected track.
+3. Only then moves `live`. A failed smoke test leaves public traffic on the previous version.
+4. Checks the public `/health`, and moves the alias back if that fails.
+5. Keeps the three newest versions.
+
+To roll back by hand:
+
+```sh
+aws lambda update-alias --function-name earprint-api --name live --function-version <N>
+```
+
+## Throttling
+
+The account allows 10 concurrent Lambda executions. With stage limits of 5 req/s
+and burst 10, 30 parallel requests produced 13 × 200, 3 × 429 and 9 × 503: the
+gateway let through more than Lambda could run. At 2 req/s and burst 3, the same
+test produced 11 × 200 and 19 × 429, with no 503s. Excess traffic now gets a
+clean 429 from the gateway.
 
 ## How it fits in 1 GB
 
@@ -93,35 +123,51 @@ decode tail 3.4 s, load 0.24 s. `/recognize` returned 10/10 correct at
 
 ## Measurements (January 2027, 10 known 5 s FMA excerpts)
 
-| | Result |
-|---|---:|
-| Cold start to first `/health` response | 25.3 s (Init Duration 9.8 s, then S3 download and index load) |
-| Warm `/health` round trip | 0.16 s |
-| `/recognize`, correct | 10/10 |
-| Server-side match time, median | 9.1 ms |
-| Round trip from a home connection, median | 473 ms |
-| Max memory used (includes page cache of the /tmp index) | 1,009 MB of 1,024 MB |
+| | 1 GB, SQLite + lookup (v1) | 1 GB, verified release | **2 GB, verified release (live)** |
+|---|---:|---:|---:|
+| Cold start to first `/health` | 25.3 s | 22.5 s | **8.7 s** |
+| Downloaded at cold start | 1.08 GB | 340 MB | 340 MB |
+| `/recognize` correct | 10/10 | 10/10 | **10/10** |
+| Server-side match, median | 9.1 ms | 5.0 ms | **2.7 ms** |
+| Round trip from a home connection, median | 473 ms | — | **355 ms** (through API Gateway) |
 
-Round trips are dominated by the upload and FFmpeg decoding on the Lambda's
-fractional vCPU, not by matching.
+At 1 GB, the startup log line showed a 3.7 s download, then 6.4 s of zstd
+decoding and hashing on about 0.58 vCPU. At 2 GB, Lambda allocates about 1.2 vCPU,
+which roughly halves that CPU-bound tail. Warm `/health` takes about 0.17 s.
+
+Each request logs one JSON line (`event=request`) with request ID, route, status,
+duration, a cold flag, and for `/recognize` the decision, match time, audio
+length and votes. It never logs audio, filenames or client IPs. Each startup
+logs one `event=startup` line with manifest, download, verify and load timings.
+To query them in CloudWatch Logs Insights:
+
+```
+fields @timestamp, path, status, duration_ms, cold, decision
+| filter event = "request" | sort @timestamp desc
+```
 
 ## Cost
 
-With demo traffic, Lambda stays within the free tier of 400,000 GB-seconds and
-1M requests a month. Storage costs about $0.03 a month for 1.1 GB in S3 and
-about $0.03–0.07 for up to two ~320 MB compressed images in ECR. Uploads into
-AWS and S3-to-Lambda transfers in the same region are free.
+At demo traffic, Lambda stays within the free tier: 400,000 GB-seconds a month
+is about 195,000 seconds at 2 GB. API Gateway HTTP APIs cost about $1 per
+million requests. Storage costs a few cents a month: 0.34 GB for the current
+release, plus the previous 1.1 GB release until it is deleted, plus up to three
+~320 MB images in ECR and the small state bucket. Uploads into AWS and
+S3-to-Lambda transfers in the same region are free.
 
 ## Operate
 
 ```sh
+scripts/bootstrap-state.sh            # once per account: the Terraform state bucket and backend.hcl
 cd infra/aws
-terraform init
-terraform apply -var image_tag=<tag>   # the first apply only; CI updates the image afterwards
-terraform output function_url
+terraform init -backend-config=backend.hcl
+terraform apply -var image_tag=<tag>  # CI deploys images afterwards
+terraform output api_url
 ```
 
-To publish a new index, write a release and upload it to a new prefix as shown
-above (for example `index/v2`), then run `terraform apply -var index_prefix=index/v2`.
-To remove everything, run `terraform destroy`. First empty the versioned bucket
-and the ECR repository.
+To publish a new index, run `python scripts/release_index.py --db data/medium.sqlite3 --out release`.
+Upload the files to `index/vN`, with `manifest.json` last. Then apply with
+`-var index_prefix=index/vN` and let CI publish and smoke-test a version. The
+loader verifies every SHA-256 and refuses to start on any mismatch. To remove
+everything, run `terraform destroy` after emptying the versioned buckets and
+the ECR repository.

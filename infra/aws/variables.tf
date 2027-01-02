@@ -15,9 +15,9 @@ variable "image_tag" {
 }
 
 variable "index_prefix" {
-  description = "S3 prefix holding medium.sqlite3 and medium.sqlite3.lookup."
+  description = "S3 prefix of the index release (manifest.json, names and lookup). Must start with index/."
   type        = string
-  default     = "index/v1"
+  default     = "index/v2"
 }
 
 variable "web_origin" {
@@ -26,9 +26,9 @@ variable "web_origin" {
 }
 
 variable "memory_mb" {
-  description = "The API needs ~330 MB with the prebuilt lookup; more memory also buys CPU."
+  description = "The API needs ~330 MB; 2048 MB buys ~1.2 vCPU, which halves the zstd decode at cold start."
   type        = number
-  default     = 1024
+  default     = 2048
 }
 
 variable "max_concurrency" {

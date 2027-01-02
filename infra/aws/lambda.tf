@@ -28,7 +28,7 @@ resource "aws_iam_role_policy" "read_index" {
     Statement = [{
       Effect   = "Allow"
       Action   = "s3:GetObject"
-      Resource = "${aws_s3_bucket.index.arn}/${var.index_prefix}/*"
+      Resource = "${aws_s3_bucket.index.arn}/index/*" # Any release, so old versions stay rollback-safe.
     }]
   })
 }
