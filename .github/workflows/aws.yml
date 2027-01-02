@@ -40,16 +40,41 @@ jobs:
           tags: ${{ env.ECR_REPOSITORY }}:${{ github.sha }}
           cache-from: type=gha,scope=lambda
           cache-to: type=gha,scope=lambda,mode=max
-      - name: Update the function and wait
+      - name: Publish a new version
+        id: publish
         run: |
           aws lambda update-function-code --function-name "$FUNCTION" \
             --image-uri "$ECR_REPOSITORY:${{ github.sha }}" --query LastUpdateStatus --output text
           aws lambda wait function-updated-v2 --function-name "$FUNCTION"
-      - name: Smoke test the public URL
+          version=$(aws lambda publish-version --function-name "$FUNCTION" \
+            --description "${{ github.sha }}" --query Version --output text)
+          aws lambda wait published-version-active --function-name "$FUNCTION" --qualifier "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$(aws lambda get-alias --function-name "$FUNCTION" --name live \
+            --query FunctionVersion --output text)" >> "$GITHUB_OUTPUT"
+      - name: Smoke-test the new version before it takes traffic
         run: |
-          url=$(aws lambda get-function-url-config --function-name "$FUNCTION" --query FunctionUrl --output text)
-          for i in 1 2 3; do
-            body=$(curl -sS --max-time 60 "${url}health") && echo "$body" | grep -q '"ready"' && { echo "$body"; exit 0; }
-            sleep 5
+          aws s3 cp --only-show-errors "s3://${{ vars.AWS_INDEX_BUCKET }}/smoke/clip.wav" smoke.wav
+          expected=$(aws s3 cp --only-show-errors "s3://${{ vars.AWS_INDEX_BUCKET }}/smoke/expected.txt" -)
+          python3 scripts/smoke_lambda.py --function "$FUNCTION" \
+            --version "${{ steps.publish.outputs.version }}" --clip smoke.wav --expect "$expected"
+      - name: Move live to the new version
+        run: |
+          aws lambda update-alias --function-name "$FUNCTION" --name live \
+            --function-version "${{ steps.publish.outputs.version }}" --query FunctionVersion --output text
+          echo "Rollback: aws lambda update-alias --function-name $FUNCTION --name live --function-version ${{ steps.publish.outputs.previous }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the public API
+        run: |
+          body=$(curl -sS --max-time 35 "${{ vars.AWS_API_URL }}/health")
+          echo "$body" | grep -q '"ready"' || { echo "Public health check failed: $body"; \
+            aws lambda update-alias --function-name "$FUNCTION" --name live \
+              --function-version "${{ steps.publish.outputs.previous }}"; exit 1; }
+          echo "$body"
+      - name: Keep the three newest versions
+        run: |
+          live=$(aws lambda get-alias --function-name "$FUNCTION" --name live --query FunctionVersion --output text)
+          aws lambda list-versions-by-function --function-name "$FUNCTION" \
+            --query 'Versions[?Version!=`$LATEST`].Version' --output text | tr '\t' '\n' | sort -n | head -n -3 |
+          while read -r v; do
+            [ "$v" = "$live" ] || aws lambda delete-function --function-name "$FUNCTION" --qualifier "$v"
           done
-          echo "Health check failed: $body"; exit 1

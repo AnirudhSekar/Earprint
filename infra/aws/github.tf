@@ -39,9 +39,28 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = aws_ecr_repository.api.arn
       },
       {
-        Effect   = "Allow"
-        Action   = ["lambda:UpdateFunctionCode", "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetFunctionUrlConfig"]
+        Effect = "Allow"
+        Action = [
+          "lambda:UpdateFunctionCode", "lambda:GetFunction", "lambda:GetFunctionConfiguration",
+          "lambda:PublishVersion", "lambda:ListVersionsByFunction", "lambda:DeleteFunction",
+          "lambda:GetAlias", "lambda:UpdateAlias", "lambda:InvokeFunction",
+        ]
+        # The function and its numbered versions (smoke tests invoke a version directly;
+        # pruning deletes old versions). DeleteFunction on the unqualified ARN is denied below.
+        Resource = [
+          "arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${var.name}-api",
+          "arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${var.name}-api:*",
+        ]
+      },
+      {
+        Effect   = "Deny"
+        Action   = "lambda:DeleteFunction"
         Resource = "arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:${var.name}-api"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${aws_s3_bucket.index.arn}/smoke/*"
       },
     ]
   })

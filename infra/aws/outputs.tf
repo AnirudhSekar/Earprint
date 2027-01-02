@@ -1,5 +1,5 @@
-output "function_url" {
-  value = local.deploy ? aws_lambda_function_url.api[0].function_url : null
+output "api_url" {
+  value = local.deploy ? aws_apigatewayv2_api.http[0].api_endpoint : null
 }
 output "ecr_repository" {
   value = aws_ecr_repository.api.repository_url

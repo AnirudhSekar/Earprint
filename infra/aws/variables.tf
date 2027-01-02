@@ -53,3 +53,21 @@ variable "budget_usd" {
   type    = number
   default = 5
 }
+
+variable "rate_limit" {
+  description = "Steady-state requests per second across the API."
+  type        = number
+  default     = 2
+}
+
+variable "burst_limit" {
+  description = "Kept below the account's 10 concurrent Lambda executions so excess traffic gets a 429 from the gateway instead of a throttled 503."
+  type        = number
+  default     = 3
+}
+
+variable "initial_version" {
+  description = "Published version the live alias starts on. CI moves the alias afterwards."
+  type        = string
+  default     = "1"
+}

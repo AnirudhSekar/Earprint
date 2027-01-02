@@ -70,35 +70,16 @@ resource "aws_lambda_function" "api" {
   }
 }
 
-resource "aws_lambda_function_url" "api" {
-  count              = local.deploy ? 1 : 0
-  function_name      = aws_lambda_function.api[0].function_name
-  authorization_type = "NONE"
-  cors {
-    allow_origins = [var.web_origin]
-    allow_methods = ["GET", "POST"]
-    allow_headers = ["content-type"]
-    max_age       = 3600
+# Traffic goes to "live". CI publishes a version, smoke-tests it directly, and
+# only then moves the alias, so a bad image never receives public traffic.
+resource "aws_lambda_alias" "live" {
+  count            = local.deploy ? 1 : 0
+  name             = "live"
+  function_name    = aws_lambda_function.api[0].function_name
+  function_version = var.initial_version
+  lifecycle {
+    ignore_changes = [function_version]
   }
-}
-
-# Since Oct 2025, public function URLs need both permissions.
-resource "aws_lambda_permission" "url" {
-  count                  = local.deploy ? 1 : 0
-  statement_id           = "public-url"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = aws_lambda_function.api[0].function_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
-}
-
-resource "aws_lambda_permission" "url_invoke" {
-  count                    = local.deploy ? 1 : 0
-  statement_id             = "public-url-invoke"
-  action                   = "lambda:InvokeFunction"
-  function_name            = aws_lambda_function.api[0].function_name
-  principal                = "*"
-  invoked_via_function_url = true
 }
 
 resource "aws_cloudwatch_metric_alarm" "errors" {
