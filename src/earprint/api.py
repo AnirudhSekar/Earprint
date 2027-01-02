@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import subprocess
 import zipfile
 from collections import Counter, deque
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from time import perf_counter
@@ -22,6 +23,8 @@ from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
+from earprint.logs import RequestLog
+from earprint.matching import Search
 from earprint.service import MAX_BYTES, Explained, Recognizer, Result
 
 DEFAULT_DB = Path("data/medium.sqlite3")
@@ -96,12 +99,14 @@ async def upload(request: Request) -> bytes:
 
 
 def create_app(
-    db: Path = DEFAULT_DB,
+    db: Path | Callable[[], Search] = DEFAULT_DB,
     archive: Path | None = DEFAULT_ARCHIVE,
     workers: int = 4,
     *,
     web_origin: str | None = None,
+    request_log: bool = False,
 ) -> FastAPI:
+    """db is an SQLite path or a callable that loads the index at startup."""
     if workers < 1:
         raise ValueError("Concurrency must be positive")
     history: deque[Result] = deque(maxlen=50)
@@ -194,6 +199,12 @@ def create_app(
             total_ms += (perf_counter() - start) * 1000
             completed += 1
             outcomes[result.status] += 1
+            request.state.log = {
+                "decision": result.status,
+                "match_ms": result.match_ms,
+                "audio_seconds": round(result.duration_seconds, 3),
+                "votes": result.votes,
+            }
             if web_origin is None:
                 history.appendleft(Result(**result.model_dump(exclude={"analysis"})))
             return result
@@ -222,18 +233,24 @@ def create_app(
             for route in app.router.routes
             if getattr(route, "path", None) in {"/health", "/recognize"}
         ]
+    if request_log:
+        app.add_middleware(RequestLog)  # Outermost, so it sees every response.
     return app
 
 
 def container_app() -> FastAPI:
     """Fail closed when an operator forgets to set the frontend origin."""
-    from earprint.remote import index_path
+    from earprint.remote import index_loader
 
+    web_origin = os.environ["EARPRINT_WEB_ORIGIN"]
+    # RequestLog writes one JSON line per request; uvicorn's would duplicate it.
+    logging.getLogger("uvicorn.access").disabled = True
     return create_app(
-        index_path(DEFAULT_DB),
+        index_loader(DEFAULT_DB),
         archive=None,
         workers=1,
-        web_origin=os.environ["EARPRINT_WEB_ORIGIN"],
+        web_origin=web_origin,
+        request_log=True,
     )
 
 
