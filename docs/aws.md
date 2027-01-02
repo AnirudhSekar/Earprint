@@ -131,6 +131,10 @@ decode tail 3.4 s, load 0.24 s. `/recognize` returned 10/10 correct at
 | Server-side match, median | 9.1 ms | 5.0 ms | **2.7 ms** |
 | Round trip from a home connection, median | 473 ms | — | **355 ms** (through API Gateway) |
 
+The 8.7 s was measured when Lambda had already cached the image. The first cold
+start after a deploy also pulls the new image and took 20.8 s in CI (version 4).
+That is still under API Gateway's 30 s limit.
+
 At 1 GB, the startup log line showed a 3.7 s download, then 6.4 s of zstd
 decoding and hashing on about 0.58 vCPU. At 2 GB, Lambda allocates about 1.2 vCPU,
 which roughly halves that CPU-bound tail. Warm `/health` takes about 0.17 s.
@@ -151,7 +155,7 @@ fields @timestamp, path, status, duration_ms, cold, decision
 At demo traffic, Lambda stays within the free tier: 400,000 GB-seconds a month
 is about 195,000 seconds at 2 GB. API Gateway HTTP APIs cost about $1 per
 million requests. Storage costs a few cents a month: 0.34 GB for the current
-release, plus the previous 1.1 GB release until it is deleted, plus up to three
+release (the 1.1 GB v1 objects were deleted and expire from versioning after 7 days), plus up to three
 ~320 MB images in ECR and the small state bucket. Uploads into AWS and
 S3-to-Lambda transfers in the same region are free.
 
