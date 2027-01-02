@@ -194,8 +194,8 @@ def write_release(
             out / (ROLES["lookup"] + SUFFIX[lookup_encoding]),
             [
                 memoryview(lookup_header(len(names), len(postings))),
-                memoryview(offsets).cast("B"),
-                memoryview(postings).cast("B"),
+                memoryview(offsets.tobytes()),  # ndarray typing lacks Buffer on Python 3.11
+                memoryview(postings.tobytes()),
             ],
             lookup_encoding,
             level,
