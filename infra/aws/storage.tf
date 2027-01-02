@@ -63,8 +63,8 @@ resource "aws_ecr_lifecycle_policy" "api" {
   policy = jsonencode({
     rules = [{
       rulePriority = 1
-      description  = "Keep the two newest images"
-      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 2 }
+      description  = "Keep the three newest images (rollback targets)"
+      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 3 }
       action       = { type = "expire" }
     }]
   })

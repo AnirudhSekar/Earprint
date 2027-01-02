@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import zipfile
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 from earprint.audio import RATE, decode
 from earprint.cache import load_index
 from earprint.inspection import Analysis, Inspector
+from earprint.matching import Search
 from earprint.recognition import metadata, recognize
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -91,8 +93,8 @@ def decode_upload(data: bytes) -> np.ndarray:
 
 
 class Recognizer:
-    def __init__(self, db: Path, archive: Path | None):
-        self.index = load_index(db)
+    def __init__(self, db: Path | Callable[[], Search], archive: Path | None):
+        self.index = load_index(db) if isinstance(db, Path) else db()
         self.archive = archive
         self.tags = lru_cache(maxsize=512)(self._tags)
 

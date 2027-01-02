@@ -19,14 +19,17 @@ RUN pip install --no-cache-dir . /wheels/*.whl && rm -rf /wheels \
 ENV EARPRINT_NATIVE=1
 USER 10001:10001
 EXPOSE 8000
-CMD ["uvicorn","earprint.api:container_app","--factory","--host","0.0.0.0","--port","8000"]
+# The app logs one JSON line per request, so uvicorn's access log is off.
+CMD ["uvicorn","earprint.api:container_app","--factory","--host","0.0.0.0","--port","8000","--no-access-log"]
 
 # AWS Lambda variant: `docker build --target lambda`. The Lambda Web Adapter runs
-# the same uvicorn server. At startup the app downloads the index and its prebuilt
-# lookup from EARPRINT_INDEX_URI (S3) into /tmp, then reports ready on /health.
+# the same uvicorn server. At startup the app reads the release manifest at
+# EARPRINT_INDEX_URI (S3), downloads, verifies and decodes the names and lookup
+# into /tmp, then reports ready on /health. zstandard decodes the compressed
+# lookup on Python 3.12 (3.14 has it in the standard library).
 FROM app AS lambda
 USER root
-RUN pip install --no-cache-dir "boto3>=1.35,<2"
+RUN pip install --no-cache-dir "boto3>=1.35,<2" "zstandard>=0.23,<1"
 COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter
 ENV AWS_LWA_PORT=8000 \
     AWS_LWA_READINESS_CHECK_PATH=/health \

@@ -15,9 +15,9 @@ variable "image_tag" {
 }
 
 variable "index_prefix" {
-  description = "S3 prefix holding medium.sqlite3 and medium.sqlite3.lookup."
+  description = "S3 prefix of the index release (manifest.json, names and lookup). Must start with index/."
   type        = string
-  default     = "index/v1"
+  default     = "index/v2"
 }
 
 variable "web_origin" {
@@ -26,9 +26,9 @@ variable "web_origin" {
 }
 
 variable "memory_mb" {
-  description = "The API needs ~330 MB with the prebuilt lookup; more memory also buys CPU."
+  description = "The API needs ~330 MB; 2048 MB buys ~1.2 vCPU, which halves the zstd decode at cold start."
   type        = number
-  default     = 1024
+  default     = 2048
 }
 
 variable "max_concurrency" {
@@ -52,4 +52,22 @@ variable "budget_email" {
 variable "budget_usd" {
   type    = number
   default = 5
+}
+
+variable "rate_limit" {
+  description = "Steady-state requests per second across the API."
+  type        = number
+  default     = 2
+}
+
+variable "burst_limit" {
+  description = "Kept below the account's 10 concurrent Lambda executions so excess traffic gets a 429 from the gateway instead of a throttled 503."
+  type        = number
+  default     = 3
+}
+
+variable "initial_version" {
+  description = "Published version the live alias starts on. CI moves the alias afterwards."
+  type        = string
+  default     = "1"
 }
